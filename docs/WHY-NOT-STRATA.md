@@ -42,7 +42,7 @@ The pool is preallocated at load. Past ~3900 MB there is no VRAM left after atte
 
 ### Sharing cache with system RAM
 
-`--moe-cache-cpu-share` is designed for exactly this: keep part of the expert pool in host memory. On Vulkan it drops the connection hard at 0.6. This matches upstream reports that the feature is unstable outside CUDA/ROCm; the maintainers advise against it on AMD for now.
+`--moe-cache-cpu-share` is designed for exactly this: keep part of the expert pool in host memory. On Vulkan it drops the connection hard at 0.6, a hard disconnect rather than a graceful fallback — consistent with the feature being written for the CUDA/ROCm backends. Treat it as unavailable on Vulkan.
 
 ### KV cache in RAM
 

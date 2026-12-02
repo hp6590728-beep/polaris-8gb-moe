@@ -40,7 +40,7 @@ All numbers measured on the same machine, same prompt (5,283 Chinese tokens), `t
 | MIX3 (this repo) | q3_K | 14.25 GB | 3.53 | 22.94 | 69.8 |
 | **MIX2 (this repo)** | **q2_K** | **11.21 GB** | **2.78** | **24.87** | **80.5** |
 
-Baseline before any tuning was 18.63 tok/s. Net gain from all work in this repo: **+33%**.
+Baseline before any tuning was 18.63 tok/s. Net gain from all work in this repo: **+33.5%**.
 
 Prefill and decode on the same run, MIX2:
 
@@ -68,7 +68,7 @@ The token embedding matrix is only touched for a single row lookup during decode
 
 ### 3. MTP speculative decoding
 
-The model ships a multi-token-prediction draft head. Running it with `--spec-type draft-mtp --spec-draft-n-max 2` produces ~2.5 accepted tokens per main-model forward pass. Without it, throughput drops to roughly 17 tok/s.
+The model ships a multi-token-prediction draft head. Running it with `--spec-type draft-mtp --spec-draft-n-max 2` produces ~2.5 accepted tokens per main-model forward pass. Without it, every forward pass yields exactly one token and the measured gain disappears.
 
 ---
 

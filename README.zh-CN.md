@@ -40,7 +40,7 @@ RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——�
 | MIX3 | q3_K | 14.25 GB | 3.53 | 22.94 | 69.8 |
 | **MIX2** | **q2_K** | **11.21 GB** | **2.78** | **24.87** | **80.5** |
 
-调优前的基线是 18.63 tok/s，全套工作净提升 **+33%**。
+调优前的基线是 18.63 tok/s，全套工作净提升 **+33.5%**。
 
 ---
 
@@ -58,7 +58,7 @@ token embedding 矩阵在解码阶段只做单行查表，却整块常驻显存�
 
 ### 3. MTP 投机解码
 
-模型自带 multi-token-prediction 草稿头。`--spec-type draft-mtp --spec-draft-n-max 2` 让主模型一次前向产出约 2.5 个被接受的 token。去掉它速度掉到 17 tok/s 左右。
+模型自带 multi-token-prediction 草稿头。`--spec-type draft-mtp --spec-draft-n-max 2` 让主模型一次前向产出约 2.5 个被接受的 token。去掉它，每次前向只出一个 token，实测增益直接消失。
 
 ---
 
