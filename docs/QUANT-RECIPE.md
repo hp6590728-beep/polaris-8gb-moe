@@ -166,9 +166,8 @@ A quick way to validate: after quantizing, re-run `gguf_types.py` on the output 
 
 ## 7. Does low-bit expert quantization hurt quality?
 
-For MoE models, less than you would expect at a given bit width, because only a few experts fire per token and errors do not compound across the whole layer. But it is not free:
+For MoE models the damage tends to spread across many lightly-used experts instead of concentrating, which is an argument for why aggressive expert quantization might be tolerable — but this repository did not test that claim.
 
-- **q3_K experts (MIX3)** — usable for general work; occasional degradation in structured output.
-- **q2_K experts (MIX2)** — noticeably weaker on long-form reasoning and code generation. Recommended only when throughput is the priority.
+There is no quality answer in this repository, because none was measured: no perplexity run, no MMLU or other task eval, no controlled output comparison.
 
-This repository does **not** include a perplexity or MMLU evaluation for either build. The recommendation is based on bit width and observed output quality, not on a benchmark suite. If you need a defensible quality number, run your own eval before deploying.
+The only quantified statement available is bit width — MIX3 puts experts at 3.53 BPW, MIX2 at 2.78, against 4.74 for the Q4_K_M reference. Whether that difference matters depends on the task, and guessing at it is not useful. If quality matters, run a small eval on your own data first: quantizing takes minutes, and a 512-token perplexity check is cheap enough to do before committing to a build.

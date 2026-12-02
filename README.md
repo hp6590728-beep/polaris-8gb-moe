@@ -106,20 +106,20 @@ Result: 19.13 GB → 11.21 GB, experts at 2.625 bit, everything else untouched a
 
 ## Accuracy vs. speed
 
-Higher quantization is not always faster on this card — a smaller model means more experts fit in the 3840 MB cache, but a lower bit width also degrades speculative acceptance.
+Smaller is not automatically faster on this card — a smaller model fits more experts in the 3840 MB cache, but a lower bit width also lowers speculative acceptance (measured: 0.737 on MIX2, 0.551 with every expert remote).
 
 | Quant | File | BPW | Decode | Notes |
 |---|---|---|---|---|
-| Q1_0 | 4.95 GB | 1.23 | 17.3 | Fits entirely in VRAM; still slower than MIX2. Clear quality loss. |
+| Q1_0 | 4.95 GB | 1.23 | 17.3 | Fits entirely in VRAM; still slower than MIX2. |
 | Q2_0 | 9.55 GB | 2.37 | — | Not benchmarked in the final round. |
 | **MIX2** | **11.21 GB** | **2.78** | **24.87** | Best speed. Experts at q2_K. |
 | Q2_K | 12.05 GB | 2.99 | — | Uniform q2_K, no attention upgrade. |
-| MIX3 | 14.25 GB | 3.53 | 22.94 | Experts at q3_K. Noticeably safer than MIX2. |
-| Q4_K_M | 19.13 GB | 4.74 | 21.94 | Reference quality. Slower than every smaller build above. |
+| MIX3 | 14.25 GB | 3.53 | 22.94 | Experts at q3_K. |
+| Q4_K_M | 19.13 GB | 4.74 | 21.94 | Unmodified upstream build. Slower than every smaller build above. |
 
 Two honest caveats:
 
-- **MIX2 trades quality for speed.** Dropping experts from 4.5 to 2.625 bits is audible in structured output and long-form reasoning. If you care about correctness more than 8% throughput, use MIX3.
+- **Quality was not measured.** MIX2 halves the expert bit width against the Q4_K_M reference (4.5 to 2.625 bits), which is a large change by any standard, but this repository contains no perplexity or task evaluation for any build. That is a known unknown, not a measured ranking — so no build here is recommended on quality grounds.
 - **The Q1_0 row proves size alone is not the lever.** A 4.95 GB model that fits entirely in VRAM runs *slower* than an 11.21 GB model that does not, because the bottleneck is per-token expert traffic plus speculative acceptance, not raw weight size.
 
 ---
@@ -227,7 +227,7 @@ benchmarks/
 ## Limitations
 
 - **Single machine, single model family.** Every tuning number comes from one RX 590 GME. The *method* (expert-level offload + custom expert quantization + MTP) should transfer to other Polaris cards and to other MoE models, but the specific cache size (3840 MB) will not.
-- **MIX2 quality has not been formally evaluated.** No MMLU or perplexity run. The recommendation to prefer MIX3 for correctness is based on bit-width and observed output, not a benchmark suite.
+- **No quality data at all.** No perplexity, no MMLU, no controlled side-by-side output comparison. Nothing in this repository ranks the builds on quality; only on size and speed.
 - **Windows only.** The scripts are PowerShell. The llama.cpp flags are identical on Linux; only the launcher needs porting.
 - **Qwen3.6-35B-A3B is a specific community model.** Tensor names in the quantization recipe (`ffn_*_exps.weight`) match its GGUF layout. Other architectures need the pattern adjusted.
 
