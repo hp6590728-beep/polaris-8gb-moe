@@ -89,6 +89,28 @@ Numbers below come from different engines and prompts and are **not** directly c
 
 The Q1_0 row is the important one: it fits in VRAM, avoids all PCIe traffic, and still loses to MIX2 by 30%. Weight size is not the lever — expert traffic and speculative acceptance are.
 
+## Perplexity (quality)
+
+Measured with `llama-perplexity` from the same pinned commit, CPU backend, 4 threads, `-c 512 --chunks 2` over `benchmarks/corpus/eval_zh.txt` (a 2,038-character Chinese technical text about battery ageing, written for this repo; the first 1,024 tokens are scored). Same file, same tokenizer, same settings for all three builds.
+
+| Build | Expert bits | BPW | PPL | Δ vs Q4_K_M | Decode (GPU) |
+|---|---|---|---|---|---|
+| Q4_K_M | 4.5 (q4_K) | 4.74 | **5.96** ± 0.54 | — | 21.94 |
+| MIX3 | 3.5 (q3_K) | 3.53 | 6.58 ± 0.61 | +10.4% | 22.94 |
+| MIX2 | 2.625 (q2_K) | 2.78 | 7.13 ± 0.68 | +19.5% | 24.87 |
+
+Reading this table honestly:
+
+- The error bars overlap partially. MIX2 vs Q4_K_M is outside the combined interval; MIX2 vs MIX3 is not comfortably outside it.
+- One corpus, one language, 1,024 tokens, single run. This is a directional signal, not a benchmark.
+- Perplexity is not task accuracy. A 20% PPL increase on technical prose says the model is more surprised by this kind of text; it does not say how many reasoning or coding questions it will now fail.
+- The pattern is monotonic in bit width, which is what you would expect if the measurement is measuring anything real.
+
+Reproduce:
+
+```powershell
+llama-perplexity -m Qwen3.6-35B-A3B-MIX2.gguf -f benchmarks/corpus/eval_zh.txt -c 512 --chunks 2 -t 4
+```
 ## Measurement noise
 
 Throughput on this machine varies 1–2% between identical runs, and 26–30 tok/s spread across different prompts at the same configuration. **Differences under 2% are not meaningful** unless reproduced 2–3 times. Every headline number in this repository was measured at least twice.

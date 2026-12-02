@@ -60,7 +60,20 @@ $Model = (Resolve-Path -LiteralPath $Model).Path
 if ($Draft) { $Draft = (Resolve-Path -LiteralPath $Draft).Path }
 
 $server = (Get-Command $Exe -ErrorAction SilentlyContinue).Source
-if (-not $server) { throw "llama-server not found: $Exe" }
+if (-not $server) {
+    $local = Join-Path $PSScriptRoot '..\bin\llama-server.exe'
+    if (Test-Path -LiteralPath $local) {
+        $server = (Resolve-Path -LiteralPath $local).Path
+    } else {
+        throw @"
+llama-server.exe not found.
+  - Put it on PATH, or
+  - pass -Exe C:\path\to\llama-server.exe, or
+  - build it yourself: docs/BUILD.md (Vulkan, Windows).
+The pinned commit in this repo is bf062c60187c94a50aa292ed79fda3e1f0e03ab1.
+"@
+    }
+}
 
 # Polaris is stable on the graphics queue in this build.
 $env:GGML_VK_ALLOW_GRAPHICS_QUEUE = '1'

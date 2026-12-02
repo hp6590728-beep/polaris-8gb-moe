@@ -1,4 +1,4 @@
-# rx590-moe
+# polaris-8gb-moe
 
 **在 2018 年的 AMD Polaris 显卡上，用 25 tok/s 跑 35B 参数的 MoE 大模型——不用 ROCm，不用 CUDA，不联网。**
 
@@ -12,6 +12,21 @@ Qwen3.6-35B-A3B（35B 总参数 / 3B 激活，256 专家，40 层）
 → 解码 24.87 tok/s，预填充 80.5 tok/s，8K 上下文
 ```
 
+> **版本锁定。** 本文数字来自 llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1`（Vulkan 推理）和 `b12858`（CPU 版 `llama-quantize`）。`--moe-cache-mib`、`--spec-type draft-mtp`、`-cmoe` 这几个参数在不同版本间会变；换 commit 编译前先用 `llama-server --help` 核对。
+
+## 三步跑通
+
+假设 `llama-server.exe` 已在 `PATH`，且已备好 Q4_K_M 模型和 MTP 草稿头：
+
+```powershell
+# 1. 生成混合精度专家版本（纯 CPU，约 10 分钟）
+.\scripts\quantize_mix.ps1 -Source Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -Output Qwen3.6-35B-A3B-MIX2.gguf
+
+# 2. 启动
+.\scripts\start_qwen_mix.ps1 -Model Qwen3.6-35B-A3B-MIX2.gguf -Draft mtp-Qwen3.6-35B-A3B-Q4_0.gguf -Cache 3840
+```
+
+Windows 默认禁止运行未签名脚本，报 `cannot be loaded because running scripts is disabled` 时，先 `Unblock-File .\scripts\*.ps1`，或者用 `powershell -ExecutionPolicy Bypass -File .\scripts\start_qwen_mix.ps1 -Model ...` 调用。
 ---
 
 ## 为什么要有这个仓库
@@ -98,18 +113,18 @@ llama-quantize --allow-requantize --pure `
 
 在这张卡上"越小越快"并不成立——模型越小能塞进 3840 MB 缓存的专家越多，但位宽降低也会拖低投机解码的接受率（实测：MIX2 为 0.737，全部专家在远端时为 0.551）。
 
-| 档位 | 文件 | BPW | 解码 | 说明 |
-|---|---|---|---|---|
-| Q1_0 | 4.95 GB | 1.23 | 17.3 | 能全部装进显存，却比 MIX2 慢 |
-| Q2_0 | 9.55 GB | 2.37 | — | 本轮未测 |
-| **MIX2** | **11.21 GB** | **2.78** | **24.87** | 速度最优，专家 q2_K |
-| Q2_K | 12.05 GB | 2.99 | — | 统一 q2_K |
-| MIX3 | 14.25 GB | 3.53 | 22.94 | 专家 q3_K |
-| Q4_K_M | 19.13 GB | 4.74 | 21.94 | 上游原版，却是最慢的 |
+| 档位 | 文件 | BPW | PPL | 解码 | 说明 |
+|---|---|---|---|---|---|
+| Q1_0 | 4.95 GB | 1.23 | — | 17.3 | 能全部装进显存，却比 MIX2 慢 |
+| Q2_0 | 9.55 GB | 2.37 | — | — | 本轮未测 |
+| **MIX2** | **11.21 GB** | **2.78** | **7.13** | **24.87** | 速度最优，专家 q2_K |
+| Q2_K | 12.05 GB | 2.99 | — | — | 统一 q2_K |
+| MIX3 | 14.25 GB | 3.53 | 6.58 | 22.94 | 专家 q3_K |
+| Q4_K_M | 19.13 GB | 4.74 | 5.96 | 21.94 | 上游原版，却是最慢的 |
 
 两点需要说清楚：
 
-- **质量没测过。** MIX2 把专家位宽从 4.5 bit 砍到 2.625 bit，这个幅度放在哪都算大改动，但本仓库没有对任何一档跑过困惑度或任务评测。这是个已知的未知项，不是实测出来的排序——所以这里不按质量推荐任何一档。
+- **质量：测了，但样本很窄。** 同一篇 1,024 token 中文文本上的困惑度：Q4_K_M 5.96、MIX3 6.58、MIX2 7.13，相对原版分别 +10% 和 +20%。这是单语料上的方向性信号，不是任务评测。注意事项和复现命令见 [docs/RESULTS.md](docs/RESULTS.md)。
 - **Q1_0 那一行证明"小就快"是错的。** 4.95 GB 全部装进显存，反而比 11.21 GB 需要换入的 MIX2 慢——瓶颈是每 token 的专家流量和投机接受率，不是权重大小。
 
 ---
@@ -217,7 +232,7 @@ benchmarks/
 ## 局限
 
 - **单机、单模型。** 所有调参数字来自一台 RX 590 GME。方法（专家级卸载 + 专家自定量化 + MTP）应当能迁移到其他 Polaris 卡和其他 MoE 模型，但具体的缓存大小（3840 MB）不能照搬。
-- **完全没有质量数据。** 没跑困惑度，没跑 MMLU，也没做受控的输出对比。本仓库不按质量给任何一档排序，只按大小和速度排。
+- **质量只有一个困惑度数字。** 没跑 MMLU，没跑代码题，也没做人工对比。单篇中文语料的困惑度只能说明 MIX2 离原版比 MIX3 更远，回答不了"它会不会在你的具体任务上出错"。
 - **只有 Windows。** 脚本是 PowerShell。llama.cpp 的参数在 Linux 上完全一样，只有启动器需要移植。
 - **Qwen3.6-35B-A3B 是特定的社区模型。** 量化配方里的张量名（`ffn_*_exps.weight`）对应它的 GGUF 结构，其他架构需要调整匹配规则。
 

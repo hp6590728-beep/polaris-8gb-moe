@@ -166,8 +166,20 @@ A quick way to validate: after quantizing, re-run `gguf_types.py` on the output 
 
 ## 7. Does low-bit expert quantization hurt quality?
 
-For MoE models the damage tends to spread across many lightly-used experts instead of concentrating, which is an argument for why aggressive expert quantization might be tolerable — but this repository did not test that claim.
+Measured, narrowly. `llama-perplexity` from the pinned commit, CPU backend, `-c 512 --chunks 2` over the first 1,024 tokens of [`benchmarks/corpus/eval_zh.txt`](../benchmarks/corpus/eval_zh.txt):
 
-There is no quality answer in this repository, because none was measured: no perplexity run, no MMLU or other task eval, no controlled output comparison.
+| Build | Expert type | PPL | vs Q4_K_M |
+|---|---|---|---|
+| Q4_K_M | q4_K | **5.96** ± 0.54 | — |
+| MIX3 | q3_K | 6.58 ± 0.61 | +10.4% |
+| MIX2 | q2_K | 7.13 ± 0.68 | +19.5% |
 
-The only quantified statement available is bit width — MIX3 puts experts at 3.53 BPW, MIX2 at 2.78, against 4.74 for the Q4_K_M reference. Whether that difference matters depends on the task, and guessing at it is not useful. If quality matters, run a small eval on your own data first: quantizing takes minutes, and a 512-token perplexity check is cheap enough to do before committing to a build.
+So the real trade is +19.5% perplexity for +13.4% throughput (21.94 → 24.87 tok/s). If a wrong number is expensive in your use case, MIX3 is the better point on that curve: it gives back half the perplexity for half the speed gain.
+
+Caveats, stated plainly: one corpus, one language, 1,024 tokens, single run, and the MIX3/MIX2 error bars overlap. Perplexity is not task accuracy — it measures surprise on prose, not whether a reasoning step or a code line comes out right. Full notes are in [`RESULTS.md`](RESULTS.md).
+
+Run the same check on your own text before committing to a build — it costs about 30 seconds per model on four CPU threads:
+
+```powershell
+llama-perplexity -m Qwen3.6-35B-A3B-MIX2.gguf -f your_text.txt -c 512 --chunks 2 -t 4
+```

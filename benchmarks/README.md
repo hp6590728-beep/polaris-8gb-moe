@@ -54,3 +54,13 @@ Peak VRAM comes from the server's own allocation log, not from a sampling tool, 
 ```
 
 Record: card model, VRAM, driver version, llama.cpp commit, cache size, and whether the result reproduced. A single run from an unknown commit is not comparable to the tables here.
+
+## Perplexity
+
+`corpus/eval_zh.txt` is a 2,038-character Chinese technical text about battery ageing, written for this repository so that it can be redistributed. The first 1,024 tokens are scored (`-c 512 --chunks 2`); anything shorter than 1,024 tokens is rejected by `llama-perplexity` at this context size.
+
+```powershell
+llama-perplexity -m <model>.gguf -f benchmarks/corpus/eval_zh.txt -c 512 --chunks 2 -t 4
+```
+
+Use the same file and the same context size for every build you compare. Perplexity is deterministic for a fixed file and model, so a single run is enough; the ± figure printed by the tool is a per-chunk standard error, not run-to-run noise.

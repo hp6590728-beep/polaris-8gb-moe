@@ -1,4 +1,4 @@
-# rx590-moe
+# polaris-8gb-moe
 
 **Running a 35B-parameter MoE language model at 25 tok/s on a 2018 AMD Polaris GPU — no ROCm, no CUDA, no cloud.**
 
@@ -12,6 +12,21 @@ Qwen3.6-35B-A3B (35B total / 3B active, 256 experts, 40 layers)
 → 24.87 tok/s decode, 80.5 tok/s prefill, 8K context
 ```
 
+> **Pinned versions.** The numbers here were produced with llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1` (Vulkan inference) and `b12858` (CPU `llama-quantize`). The flags `--moe-cache-mib`, `--spec-type draft-mtp` and `-cmoe` change between releases; if you build a different commit, check `llama-server --help` before assuming they behave the same.
+
+## Fast path
+
+Three commands, assuming `llama-server.exe` is on `PATH` and you already have the Q4_K_M model plus the MTP draft head:
+
+```powershell
+# 1. build the mixed-precision expert build (about 10 minutes, CPU only)
+.\scripts\quantize_mix.ps1 -Source Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -Output Qwen3.6-35B-A3B-MIX2.gguf
+
+# 2. serve it
+.\scripts\start_qwen_mix.ps1 -Model Qwen3.6-35B-A3B-MIX2.gguf -Draft mtp-Qwen3.6-35B-A3B-Q4_0.gguf -Cache 3840
+```
+
+If Windows refuses to run the scripts (`... cannot be loaded because running scripts is disabled`), either unblock once with `Unblock-File .\scripts\*.ps1` or invoke them as `powershell -ExecutionPolicy Bypass -File .\scripts\start_qwen_mix.ps1 -Model ...`.
 ---
 
 ## Why this exists
@@ -108,18 +123,18 @@ Result: 19.13 GB → 11.21 GB, experts at 2.625 bit, everything else untouched a
 
 Smaller is not automatically faster on this card — a smaller model fits more experts in the 3840 MB cache, but a lower bit width also lowers speculative acceptance (measured: 0.737 on MIX2, 0.551 with every expert remote).
 
-| Quant | File | BPW | Decode | Notes |
-|---|---|---|---|---|
-| Q1_0 | 4.95 GB | 1.23 | 17.3 | Fits entirely in VRAM; still slower than MIX2. |
-| Q2_0 | 9.55 GB | 2.37 | — | Not benchmarked in the final round. |
-| **MIX2** | **11.21 GB** | **2.78** | **24.87** | Best speed. Experts at q2_K. |
-| Q2_K | 12.05 GB | 2.99 | — | Uniform q2_K, no attention upgrade. |
-| MIX3 | 14.25 GB | 3.53 | 22.94 | Experts at q3_K. |
-| Q4_K_M | 19.13 GB | 4.74 | 21.94 | Unmodified upstream build. Slower than every smaller build above. |
+| Quant | File | BPW | PPL | Decode | Notes |
+|---|---|---|---|---|---|
+| Q1_0 | 4.95 GB | 1.23 | — | 17.3 | Fits entirely in VRAM; still slower than MIX2. |
+| Q2_0 | 9.55 GB | 2.37 | — | — | Not benchmarked in the final round. |
+| **MIX2** | **11.21 GB** | **2.78** | **7.13** | **24.87** | Best speed. Experts at q2_K. |
+| Q2_K | 12.05 GB | 2.99 | — | — | Uniform q2_K, no attention upgrade. |
+| MIX3 | 14.25 GB | 3.53 | 6.58 | 22.94 | Experts at q3_K. |
+| Q4_K_M | 19.13 GB | 4.74 | 5.96 | 21.94 | Unmodified upstream build. Slower than every smaller build above. |
 
 Two honest caveats:
 
-- **Quality was not measured.** MIX2 halves the expert bit width against the Q4_K_M reference (4.5 to 2.625 bits), which is a large change by any standard, but this repository contains no perplexity or task evaluation for any build. That is a known unknown, not a measured ranking — so no build here is recommended on quality grounds.
+- **Quality: measured, but narrowly.** Perplexity over the same 1,024-token Chinese text: 5.96 for Q4_K_M, 6.58 for MIX3, 7.13 for MIX2 — +10% and +20% against the reference. That is a directional signal on one corpus, not a task evaluation. Caveats and the reproduction command are in [docs/RESULTS.md](docs/RESULTS.md).
 - **The Q1_0 row proves size alone is not the lever.** A 4.95 GB model that fits entirely in VRAM runs *slower* than an 11.21 GB model that does not, because the bottleneck is per-token expert traffic plus speculative acceptance, not raw weight size.
 
 ---
@@ -227,7 +242,7 @@ benchmarks/
 ## Limitations
 
 - **Single machine, single model family.** Every tuning number comes from one RX 590 GME. The *method* (expert-level offload + custom expert quantization + MTP) should transfer to other Polaris cards and to other MoE models, but the specific cache size (3840 MB) will not.
-- **No quality data at all.** No perplexity, no MMLU, no controlled side-by-side output comparison. Nothing in this repository ranks the builds on quality; only on size and speed.
+- **Quality is one perplexity number.** No MMLU, no code benchmark, no human comparison. Perplexity on one Chinese corpus cannot tell you whether MIX2 will fail your specific task, only that it is measurably further from the reference than MIX3.
 - **Windows only.** The scripts are PowerShell. The llama.cpp flags are identical on Linux; only the launcher needs porting.
 - **Qwen3.6-35B-A3B is a specific community model.** Tensor names in the quantization recipe (`ffn_*_exps.weight`) match its GGUF layout. Other architectures need the pattern adjusted.
 
