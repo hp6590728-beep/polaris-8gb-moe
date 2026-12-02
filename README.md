@@ -58,7 +58,7 @@ Everything else in this repo is detail. These three moves produced almost all of
 
 ### 1. Expert-level offload, not layer-level
 
-`--n-cpu-moe N` / `-cmoe` keeps **all** expert tensors in system RAM and moves only the currently-active experts into VRAM on demand, through a fixed-size cache (`--moe-cache-mib`). Because a 35B-A3B model only touches ~3B parameters per token, the PCIe traffic is a fraction of what whole-layer offload would cost.
+`-cmoe` (`--cpu-moe`) keeps **all** expert tensors in system RAM; `-ncmoe N` offloads only the experts of the first N layers. Either way the active experts are paged into VRAM on demand through a fixed-size cache (`--moe-cache-mib`). Because a 35B-A3B model only touches ~3B parameters per token, the PCIe traffic is a fraction of what whole-layer offload would cost.
 
 On this machine 3840 MB is the ceiling. On the MIX2 build, 4352 measures slower and 4608 fails to allocate; on the 19 GB stock build anything above 3840 fails at load with `Compute error`.
 
@@ -136,7 +136,7 @@ The machine used here has 64 GB, but that is not what makes it fast. **System RA
 
 Going from 64 GB to 32 GB would not change the tok/s figure — the expert cache lives in VRAM, and the weights are read sequentially. What extra RAM buys you is the ability to keep several quantizations on disk cache at once, and headroom if you also run a browser or an IDE.
 
-The 64 GB configuration in this repo is simply what the workstation had. A 16 GB machine running MIX2 with a 3840 MB cache is the same speed, as long as nothing else is competing for memory.
+The 64 GB configuration in this repo is simply what the workstation had. A 16 GB machine running MIX2 with a 3840 MB cache is projected to be the same speed, as long as nothing else is competing for memory. That projection follows from the memory accounting above; it was not verified on 16 GB hardware.
 
 ---
 
@@ -176,8 +176,8 @@ Negative results are half the value here. All of these were measured, not assume
 |---|---|
 | `--moe-cache-cpu-share 0.6` | Connection dropped hard on Vulkan |
 | `--no-kv-offload` (KV cache in RAM) | 9.34 tok/s — every token reads all 40 layers of KV over PCIe |
-| `-ncmoe 99` (all experts on CPU, 4608 MB cache) | 15.70 tok/s, acceptance fell to 0.551 |
-| `--no-mmap` | Load failure, 19 GB anonymous allocation |
+| `-ncmoe 99` + 4608 MB cache, stock Q4_K_M (19 GB) | 15.70 tok/s, acceptance 0.551 — note this is the 19 GB build, not MIX2 |
+| `--no-mmap` (flag since removed upstream; current builds use `-lm none`) | Load failure, 19 GB anonymous allocation |
 | MTP `n=3` | 21.42 tok/s — more accepted tokens, higher cost per step |
 | ngram-cache instead of MTP | 16.57 tok/s standalone, 25.24 combined, worse than pure MTP |
 | MoE cache eviction tuning (`crf_half_life` 128→2048, `n_class` 8→12, recompiled) | 21.73 tok/s — inside noise, reverted |

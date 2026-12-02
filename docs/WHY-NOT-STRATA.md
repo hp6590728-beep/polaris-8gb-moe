@@ -6,7 +6,7 @@ The answer is that this is already what the software does, and every attempt to 
 
 ## What is already implemented
 
-`-cmoe` (also `--n-cpu-moe`) puts every expert tensor in system RAM and keeps a fixed-size VRAM pool (`--moe-cache-mib`) holding the experts most likely to be needed.
+`-cmoe` (`--cpu-moe`) puts every expert tensor in system RAM and keeps a fixed-size VRAM pool (`--moe-cache-mib`) holding the experts most likely to be needed. `-ncmoe N` is the partial form: it offloads only the experts of the first N layers.
 
 The cache in `src/llama-moe-cache.cpp` is not a plain LRU. It is a class-LRU with CRF decay:
 
@@ -52,7 +52,7 @@ Result: **9.34 tok/s** (from 21.94). Every token reads all 40 layers of KV over 
 
 ### All experts on CPU
 
-`-ncmoe 99` plus a 4608 MB cache: **15.70 tok/s**, acceptance falling to 0.551. When every expert is remote, the cache becomes a pure staging buffer with no locality to exploit — and CPU-side matmul for the un-cached path is far slower than GPU.
+`-ncmoe 99` on the stock Q4_K_M build plus a 4608 MB cache: **15.70 tok/s**, acceptance falling to 0.551. (On a 40-layer model 99 exceeds the layer count, so this is the fully-offloaded case; the comparison is against the 19 GB build, not MIX2.) When every expert is remote, the cache becomes a pure staging buffer with no locality to exploit — and CPU-side matmul for the un-cached path is far slower than GPU.
 
 ### Freeing VRAM by pushing layers to CPU
 

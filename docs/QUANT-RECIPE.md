@@ -147,18 +147,19 @@ Start-Process -FilePath 'llama-quantize.exe' -ArgumentList $args `
 Then poll for process exit rather than blocking. Verify the header afterwards:
 
 ```powershell
-[System.Text.Encoding]::ASCII.GetString((Get-Content $output -AsByteStream -TotalCount 4))
+$bytes = [IO.File]::ReadAllBytes($output)
+[System.Text.Encoding]::ASCII.GetString($bytes, 0, 4)
 # must print: GGUF
 ```
 
 ## 6. Adapting to other models
 
-The `--tensor-type` argument takes a regex matched with `std::regex_search`, i.e. an unanchored substring match, not a full-name match. `ffn_.*_exps\.weight` therefore also fires on any tensor name containing that fragment. On this model it hits exactly the 120 expert tensors and nothing else — `_shexp` (shared experts), the router gates, and the dense FFN all use different names — but always print the matched list before committing to a 20-minute quantization run. Anchor it explicitly if you are unsure: `^blk\.\d+\.ffn_(gate|up|down)_exps\.weight$` matches the expert tensors and nothing else on this model.
+The `--tensor-type` argument takes a regex matched with `std::regex_search`, i.e. an unanchored substring match, not a full-name match. `ffn_.*_exps\.weight` therefore also fires on any tensor name containing that fragment. On this model it hits exactly the 120 expert tensors and nothing else — `_shexp` (shared experts), the router gates, and the dense FFN all use different names — but always print the matched list before committing to a 20-minute quantization run. Anchor it explicitly if you are unsure: `^blk\.\d+\.ffn_.*_exps\.weight$` matches the expert tensors and nothing else on this model.
 
 | Architecture family | Expert tensor pattern |
 |---|---|
 | Qwen MoE (`Qwen3*-*B-A3B`) | `ffn_.*_exps\.weight` |
-| Mixtral-style | `blk\.\d+\.ffn\.experts\.\d+\.(w1|w2|w3)\.weight` |
+| Mixtral-style (GGUF) | `ffn_(gate|up|down)_exps\.weight` — the HF-side names (`ffn.experts.N.w1`) are rewritten during conversion, so match on the GGUF names |
 | DeepSeek-style MoE | `ffn_.*_exps\.weight` (check for `_shexp` shared experts) |
 
 A quick way to validate: after quantizing, re-run `gguf_types.py` on the output and confirm the experts changed type and nothing else did.

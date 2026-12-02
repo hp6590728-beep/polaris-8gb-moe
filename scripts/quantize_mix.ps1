@@ -135,7 +135,7 @@ if ($proc.ExitCode -ne 0) {
 
 # A file written by a killed process has the right size but no GGUF header.
 $magic = [Text.Encoding]::ASCII.GetString(
-    (Get-Content -LiteralPath $OutputModel -AsByteStream -TotalCount 4))
+    [byte[]]([IO.File]::ReadAllBytes($OutputModel))[0..3])
 if ($magic -ne 'GGUF') {
     throw "Output is not a valid GGUF (magic='$magic'). Delete it and re-run."
 }
