@@ -153,7 +153,7 @@ Then poll for process exit rather than blocking. Verify the header afterwards:
 
 ## 6. Adapting to other models
 
-The `--tensor-type` argument takes a regex matched with `std::regex_search`, i.e. an unanchored substring match, not a full-name match. `ffn_.*_exps\.weight` therefore also fires on any tensor name containing that fragment. On this model it hits exactly the 120 expert tensors and nothing else — `_shexp` (shared experts), the router gates, and the dense FFN all use different names — but always print the matched list before committing to a 20-minute quantization run. Anchor with `^blk\..*$` if you are unsure.
+The `--tensor-type` argument takes a regex matched with `std::regex_search`, i.e. an unanchored substring match, not a full-name match. `ffn_.*_exps\.weight` therefore also fires on any tensor name containing that fragment. On this model it hits exactly the 120 expert tensors and nothing else — `_shexp` (shared experts), the router gates, and the dense FFN all use different names — but always print the matched list before committing to a 20-minute quantization run. Anchor it explicitly if you are unsure: `^blk\.\d+\.ffn_(gate|up|down)_exps\.weight$` matches the expert tensors and nothing else on this model.
 
 | Architecture family | Expert tensor pattern |
 |---|---|
