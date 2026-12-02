@@ -16,17 +16,18 @@ Qwen3.6-35B-A3B (35B total / 3B active, 256 experts, 40 layers)
 
 ## Fast path
 
-Three commands, assuming `llama-server.exe` is on `PATH` and you already have the Q4_K_M model plus the MTP draft head:
+Two commands, assuming `llama-server.exe` is on `PATH` and you already have the Q4_K_M model plus the MTP draft head:
 
 ```powershell
-# 1. build the mixed-precision expert build (about 10 minutes, CPU only)
-.\scripts\quantize_mix.ps1 -Source Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -Output Qwen3.6-35B-A3B-MIX2.gguf
+# 1. build the mixed-precision expert build (3-9 minutes, CPU only; output defaults to <name>-MIX2.gguf)
+.\scripts\quantize_mix.ps1 -InputModel Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -OutputModel Qwen3.6-35B-A3B-MIX2.gguf
 
 # 2. serve it
 .\scripts\start_qwen_mix.ps1 -Model Qwen3.6-35B-A3B-MIX2.gguf -Draft mtp-Qwen3.6-35B-A3B-Q4_0.gguf -Cache 3840
 ```
 
 If Windows refuses to run the scripts (`... cannot be loaded because running scripts is disabled`), either unblock once with `Unblock-File .\scripts\*.ps1` or invoke them as `powershell -ExecutionPolicy Bypass -File .\scripts\start_qwen_mix.ps1 -Model ...`.
+
 ---
 
 ## Why this exists
@@ -125,16 +126,16 @@ Smaller is not automatically faster on this card — a smaller model fits more e
 
 | Quant | File | BPW | PPL | Decode | Notes |
 |---|---|---|---|---|---|
-| Q1_0 | 4.95 GB | 1.23 | — | 17.3 | Fits entirely in VRAM; still slower than MIX2. |
+| Q1_0 | 4.95 GB | 1.23 | — | 17.3 | Fits entirely in VRAM; cross-build row (different engine and prompt), directional only. |
 | Q2_0 | 9.55 GB | 2.37 | — | — | Not benchmarked in the final round. |
 | **MIX2** | **11.21 GB** | **2.78** | **7.13** | **24.87** | Best speed. Experts at q2_K. |
-| Q2_K | 12.05 GB | 2.99 | — | — | Uniform q2_K, no attention upgrade. |
+| Q2_K | 12.05 GB | 2.99 | — | — | Uniform q2_K; only compared in the AVX2 repack A/B, not in the final round. |
 | MIX3 | 14.25 GB | 3.53 | 6.58 | 22.94 | Experts at q3_K. |
 | Q4_K_M | 19.13 GB | 4.74 | 5.96 | 21.94 | Unmodified upstream build. Slower than every smaller build above. |
 
 Two honest caveats:
 
-- **Quality: measured, but narrowly.** Perplexity over the same 1,024-token Chinese text: 5.96 for Q4_K_M, 6.58 for MIX3, 7.13 for MIX2 — +10% and +20% against the reference. That is a directional signal on one corpus, not a task evaluation. Caveats and the reproduction command are in [docs/RESULTS.md](docs/RESULTS.md).
+- **Quality: measured, but narrowly.** Perplexity over the same 1,024-token Chinese text: 5.96 for Q4_K_M, 6.58 for MIX3, 7.13 for MIX2 — +10.4% and +19.5% against the reference. That is a directional signal on one corpus, not a task evaluation. Caveats and the reproduction command are in [docs/RESULTS.md](docs/RESULTS.md).
 - **The Q1_0 row proves size alone is not the lever.** A 4.95 GB model that fits entirely in VRAM runs *slower* than an 11.21 GB model that does not, because the bottleneck is per-token expert traffic plus speculative acceptance, not raw weight size.
 
 ---
@@ -209,10 +210,11 @@ At 40.2 ms/token (MIX2), the budget roughly decomposes as:
 
 | Component | Cost | Can it be reduced? |
 |---|---|---|
-| Expert transfer over PCIe | ~9.5 ms | Only with a bigger cache or smaller experts |
+| Expert transfer over PCIe | ~9.7 ms | Only with a bigger cache or smaller experts |
 | Attention + output + KV read from VRAM | ~10 ms | Only by lowering attention precision |
 | MTP draft model | ~6 ms | It is already net-positive |
 | Compute and synchronization | ~8 ms | Polaris has no INT8 dot product |
+| Unattributed difference | ~6.5 ms | The four rows above sum to 33.7 ms against 40.2 ms measured |
 
 About 25 ms is independent of the expert cache. That is why further shrinking the model yields diminishing returns, and why 30+ tok/s on this card is not reachable by software alone.
 
@@ -235,6 +237,8 @@ patches/
   0001-repack-q2K-enable-avx2.patch
 benchmarks/
   README.md            measurement protocol
+  corpus/eval_zh.txt   the text used for the perplexity numbers
+  perplexity/*.log     raw llama-perplexity output for all three builds
 ```
 
 ---

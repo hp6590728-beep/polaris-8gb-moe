@@ -14,19 +14,20 @@ Qwen3.6-35B-A3B（35B 总参数 / 3B 激活，256 专家，40 层）
 
 > **版本锁定。** 本文数字来自 llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1`（Vulkan 推理）和 `b12858`（CPU 版 `llama-quantize`）。`--moe-cache-mib`、`--spec-type draft-mtp`、`-cmoe` 这几个参数在不同版本间会变；换 commit 编译前先用 `llama-server --help` 核对。
 
-## 三步跑通
+## 两步跑通
 
-假设 `llama-server.exe` 已在 `PATH`，且已备好 Q4_K_M 模型和 MTP 草稿头：
+假设 `llama-server.exe` 已在 `PATH`，且已备好 Q4_K_M 模型和 MTP 草稿头，两条命令：
 
 ```powershell
-# 1. 生成混合精度专家版本（纯 CPU，约 10 分钟）
-.\scripts\quantize_mix.ps1 -Source Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -Output Qwen3.6-35B-A3B-MIX2.gguf
+# 1. 生成混合精度专家版本（纯 CPU，3–9 分钟；输出默认是 <输入名>-MIX2.gguf）
+.\scripts\quantize_mix.ps1 -InputModel Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -OutputModel Qwen3.6-35B-A3B-MIX2.gguf
 
 # 2. 启动
 .\scripts\start_qwen_mix.ps1 -Model Qwen3.6-35B-A3B-MIX2.gguf -Draft mtp-Qwen3.6-35B-A3B-Q4_0.gguf -Cache 3840
 ```
 
 Windows 默认禁止运行未签名脚本，报 `cannot be loaded because running scripts is disabled` 时，先 `Unblock-File .\scripts\*.ps1`，或者用 `powershell -ExecutionPolicy Bypass -File .\scripts\start_qwen_mix.ps1 -Model ...` 调用。
+
 ---
 
 ## 为什么要有这个仓库
@@ -124,7 +125,7 @@ llama-quantize --allow-requantize --pure `
 
 两点需要说清楚：
 
-- **质量：测了，但样本很窄。** 同一篇 1,024 token 中文文本上的困惑度：Q4_K_M 5.96、MIX3 6.58、MIX2 7.13，相对原版分别 +10% 和 +20%。这是单语料上的方向性信号，不是任务评测。注意事项和复现命令见 [docs/RESULTS.md](docs/RESULTS.md)。
+- **质量：测了，但样本很窄。** 同一篇 1,024 token 中文文本上的困惑度：Q4_K_M 5.96、MIX3 6.58、MIX2 7.13，相对原版分别 +10.4% 和 +19.5%。这是单语料上的方向性信号，不是任务评测。注意事项和复现命令见 [docs/RESULTS.md](docs/RESULTS.md)。
 - **Q1_0 那一行证明"小就快"是错的。** 4.95 GB 全部装进显存，反而比 11.21 GB 需要换入的 MIX2 慢——瓶颈是每 token 的专家流量和投机接受率，不是权重大小。
 
 ---
@@ -181,7 +182,7 @@ llama-quantize --allow-requantize --pure `
 |---|---|
 | `--moe-cache-cpu-share 0.6` | Vulkan 上连接被强断 |
 | `--no-kv-offload`（KV 放内存） | 9.34 tok/s，每 token 走 PCIe 读全部 40 层 KV |
-| `-ncmoe 99`（专家全在 CPU + 4608 缓存） | 15.70 tok/s，接受率掉到 0.551 |
+| `-ncmoe 99` + 4608 缓存（19 GB 原版，非 MIX2） | 15.70 tok/s，接受率掉到 0.551 |
 | `--no-mmap` | 加载失败，19 GB 匿名内存分配 |
 | MTP `n=3` | 21.42 tok/s，接受更多但每步更贵 |
 | 用 ngram-cache 替代 MTP | 单独 16.57，组合 25.24，仍不如纯 MTP |

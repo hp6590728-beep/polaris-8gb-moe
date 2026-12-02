@@ -16,6 +16,16 @@ This is the exact sequence that worked, including the three failure modes that c
 
 There is no package manager requirement. Everything below avoids 7-Zip, winget, and conda, because on a locked-down workstation none of them were available.
 
+## Pin the commit first
+
+The flags this repository depends on (`--moe-cache-mib`, `--spec-type draft-mtp`, `-cmoe`) are not stable across releases. Everything here was verified on:
+
+```
+git checkout bf062c60187c94a50aa292ed79fda3e1f0e03ab1
+```
+
+Quantization (`scripts/quantize_mix.ps1`) used the CPU build from `b12858`. A newer commit may compile cleanly and still reject these flags, so check `llama-server --help` before debugging anything else.
+
 ## Step 1 — get a working Vulkan SDK
 
 If you can install the LunarG SDK normally, do that and skip ahead. On this machine three different silent-install flags all exited with code 1, so the SDK had to be extracted by hand.

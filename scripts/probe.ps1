@@ -57,7 +57,15 @@ $prompt = if ($PromptFile) {
 }
 
 $server = (Get-Command $Exe -ErrorAction SilentlyContinue).Source
-if (-not $server) { throw "llama-server not found: $Exe" }
+if (-not $server) {
+    throw @"
+llama-server.exe not found.
+  - Put it on PATH, or
+  - pass -Exe C:\path\to\llama-server.exe, or
+  - build it yourself: docs/BUILD.md (Vulkan, Windows).
+The pinned commit in this repo is bf062c60187c94a50aa292ed79fda3e1f0e03ab1.
+"@
+}
 
 $env:GGML_VK_ALLOW_GRAPHICS_QUEUE = '1'
 
@@ -86,7 +94,10 @@ if ($Draft) {
 }
 $args += $ExtraArgs
 
-$proc = Start-Process -FilePath $server -ArgumentList $args `
+# Start-Process joins the array with spaces and does not quote, so any path
+# containing a space would be split into separate arguments.
+$quoted = $args | ForEach-Object { if ($_ -match '\s') { '"{0}"' -f $_ } else { $_ } }
+$proc = Start-Process -FilePath $server -ArgumentList $quoted `
     -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 
 try {

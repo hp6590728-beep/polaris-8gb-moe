@@ -32,6 +32,7 @@ Engine: self-compiled Vulkan backend at llama.cpp `bf062c6`.
 |---|---|---|---|---|
 | **3840** | **24.87** | 80.5 | 0.737 | 2.47 |
 | 4352 | 24.66 | 80.5 | 0.737 | 2.47 |
+| 4608 | fail | — | — | — (unable to allocate Vulkan0 buffer) |
 
 ### Engine modification — MoE cache eviction
 
@@ -84,10 +85,10 @@ Numbers below come from different engines and prompts and are **not** directly c
 |---|---|---|---|
 | Q1_0 | 4.95 GB | 17.3 | entirely in VRAM |
 | UD-Q2_K_XL | 11.45 GB | 28.24 | earlier engine build and a shorter prompt; not comparable |
-| Q2_K (repacked) | 12.05 GB | −4.5% vs baseline | AVX2 repack patch, paired test |
+| Q2_K (repacked) | 12.05 GB | −3.6% to −4.5% vs baseline | AVX2 repack patch; range across two paired runs |
 | CPU-only baseline | 19.13 GB | ~3.5 | no GPU offload, 289 ms/turn |
 
-The Q1_0 row is the important one: it fits in VRAM, avoids all PCIe traffic, and still loses to MIX2 by 30%. Weight size is not the lever — expert traffic and speculative acceptance are.
+The Q1_0 row is the important one: it fits in VRAM, avoids all PCIe traffic, and still loses to MIX2 by 30% (cross-build, directional only). Weight size is not the lever — expert traffic and speculative acceptance are.
 
 ## Perplexity (quality)
 
@@ -103,7 +104,7 @@ Reading this table honestly:
 
 - The error bars overlap partially. MIX2 vs Q4_K_M is outside the combined interval; MIX2 vs MIX3 is not comfortably outside it.
 - One corpus, one language, 1,024 tokens, single run. This is a directional signal, not a benchmark.
-- Perplexity is not task accuracy. A 20% PPL increase on technical prose says the model is more surprised by this kind of text; it does not say how many reasoning or coding questions it will now fail.
+- Perplexity is not task accuracy. A 19.5% PPL increase on technical prose says the model is more surprised by this kind of text; it does not say how many reasoning or coding questions it will now fail.
 - The pattern is monotonic in bit width, which is what you would expect if the measurement is measuring anything real.
 
 Reproduce:
@@ -111,10 +112,13 @@ Reproduce:
 ```powershell
 llama-perplexity -m Qwen3.6-35B-A3B-MIX2.gguf -f benchmarks/corpus/eval_zh.txt -c 512 --chunks 2 -t 4
 ```
+
+Raw output for all three builds is in [`benchmarks/perplexity/`](../benchmarks/perplexity/): `Q4_K_M.log`, `MIX3.log`, `MIX2.log`, each with the commit hash and exact command in its header. All three were re-run and reproduced the same numbers to four decimals.
+
 ## Measurement noise
 
-Throughput on this machine varies 1–2% between identical runs, and 26–30 tok/s spread across different prompts at the same configuration. **Differences under 2% are not meaningful** unless reproduced 2–3 times. Every headline number in this repository was measured at least twice.
+Throughput on this machine varies 1–2% between identical runs, and 26–30 tok/s spread across different prompts at the same configuration. **Differences under 2% are not meaningful** unless reproduced 2–3 times. Every throughput number in this repository was measured at least twice; the perplexity figures are single runs, which is sufficient because the tool is deterministic for a fixed file and model.
 
 ## Raw logs
 
-Raw per-round logs are not included: they contain machine-specific paths and engine build hashes that are meaningless outside the original session, and earlier rounds used different llama.cpp commits and a different prompt. To reproduce any row here, run `scripts/probe.ps1` with the same prompt and settings.
+Throughput logs from the earlier rounds are not included: they contain machine-specific paths and engine build hashes that are meaningless outside the original session, and those rounds used different llama.cpp commits and a different prompt. The perplexity logs are included, because they are the only quality evidence here and the numbers are meant to be checked. To reproduce any throughput row, run `scripts/probe.ps1` with the same prompt and settings.

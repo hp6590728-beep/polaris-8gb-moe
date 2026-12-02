@@ -105,7 +105,7 @@ Measured output:
 
 ## 4. Pitfall one: `--pure` is not optional
 
-Without `--pure`, the target type (`Q4_K_M`) re-applies its built-in mixed rules on top of your overrides. For this model that rule **upgrades attention from q4_K to q6_K**, because `Q4_K_M` reserves q6_K for `attn_v` and the output head.
+Without `--pure`, the target type (`Q4_K_M`) re-applies its built-in mixed rules on top of your overrides. For this model that rule re-quantizes the remaining q4_K attention tensors (`attn_q`, `attn_k`) to q6_K. `attn_v` and `output.weight` are already q8_0 in this file and are not affected.
 
 The result: `quant size = 20050.67 MiB` — **larger than the 19,580 MiB input**, slower, and with the expert compression you asked for barely visible in the total.
 
@@ -159,7 +159,7 @@ The `--tensor-type` argument takes a regex matched with `std::regex_search`, i.e
 | Architecture family | Expert tensor pattern |
 |---|---|
 | Qwen MoE (`Qwen3*-*B-A3B`) | `ffn_.*_exps\.weight` |
-| Mixtral-style (GGUF) | `ffn_(gate|up|down)_exps\.weight` — the HF-side names (`ffn.experts.N.w1`) are rewritten during conversion, so match on the GGUF names |
+| Mixtral-style (GGUF) | `ffn_(gate\|up\|down)_exps\.weight` — HF-side names (`ffn.experts.N.w1`) are rewritten during conversion, so match the GGUF names |
 | DeepSeek-style MoE | `ffn_.*_exps\.weight` (check for `_shexp` shared experts) |
 
 A quick way to validate: after quantizing, re-run `gguf_types.py` on the output and confirm the experts changed type and nothing else did.
@@ -174,7 +174,7 @@ Measured, narrowly. `llama-perplexity` from the pinned commit, CPU backend, `-c 
 | MIX3 | q3_K | 6.58 ± 0.61 | +10.4% |
 | MIX2 | q2_K | 7.13 ± 0.68 | +19.5% |
 
-So the real trade is +19.5% perplexity for +13.4% throughput (21.94 → 24.87 tok/s). If a wrong number is expensive in your use case, MIX3 is the better point on that curve: it gives back half the perplexity for half the speed gain.
+So the real trade is +19.5% perplexity for +13.4% throughput (21.94 → 24.87 tok/s). If a wrong number is expensive in your use case, MIX3 is the better point on that curve: it gives back about half the perplexity for a third of the speed gain (+4.6% versus +13.4%).
 
 Caveats, stated plainly: one corpus, one language, 1,024 tokens, single run, and the MIX3/MIX2 error bars overlap. Perplexity is not task accuracy — it measures surprise on prose, not whether a reasoning step or a code line comes out right. Full notes are in [`RESULTS.md`](RESULTS.md).
 

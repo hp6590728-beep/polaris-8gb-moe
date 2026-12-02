@@ -1,4 +1,4 @@
-From: rx590-moe contributors <noreply@users.noreply.github.com>
+From: polaris-8gb-moe contributors <noreply@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 12:00:00 +0800
 Subject: [PATCH] ggml-cpu: allow AVX2 to use the q2_K_8x8 repack path (experiment)
 

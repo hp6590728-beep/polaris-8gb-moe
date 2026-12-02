@@ -17,7 +17,7 @@
     Main GGUF. Stock Q4_K_M or a quantize_mix.ps1 build.
 
 .PARAMETER Draft
-    MTP draft head GGUF. Omit to run without speculative decoding (roughly 30% slower).
+    MTP draft head GGUF. Omit to run without speculative decoding: every forward pass then yields one token, and the measured gain disappears (see docs/RESULTS.md).
 
 .PARAMETER Cache
     Expert cache size in MiB. 3840 was the ceiling on an 8 GB Polaris card.

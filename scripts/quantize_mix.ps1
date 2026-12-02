@@ -112,7 +112,10 @@ Write-Host "Log    : $log"
 Write-Host "Starting quantizer (expect 3-9 minutes for a 19 GB model)..."
 
 # Detached: if this script is killed, the quantizer keeps running to completion.
-$proc = Start-Process -FilePath $quantizer -ArgumentList $arguments `
+# Start-Process joins the array with spaces and does not quote, so any path
+# containing a space would be split into separate arguments.
+$quoted = $arguments | ForEach-Object { if ($_ -match '\s') { '"{0}"' -f $_ } else { $_ } }
+$proc = Start-Process -FilePath $quantizer -ArgumentList $quoted `
     -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
