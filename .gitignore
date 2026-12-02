@@ -1,0 +1,29 @@
+# Model files — never commit these
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+
+# Build output
+build/
+build-*/
+out/
+*.dll
+*.exe
+*.lib
+*.obj
+*.pdb
+
+# Logs and benchmark artifacts
+*.log
+*.log.err
+logs/
+*.tsv
+
+# Editor / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

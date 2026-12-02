@@ -1,0 +1,111 @@
+<#
+.SYNOPSIS
+    Launch llama-server with the tuned configuration for Polaris + MoE.
+
+.DESCRIPTION
+    Wraps the flags that actually mattered on an RX 590 GME:
+
+      -cmoe + --moe-cache-mib   expert-level offload with a fixed VRAM pool
+      -ot token_embd=CPU        frees ~180 MB, lets the pool grow
+      --spec-type draft-mtp     speculative decoding (~2.5 tokens per forward)
+      -fa on -ctk/-ctv q4_0     quantized KV, keeps the cache in VRAM
+
+    The cache size is the one number you must retune per card. Start at 3584 and
+    bisect upward; overshooting fails at load, not at runtime.
+
+.PARAMETER Model
+    Main GGUF. Stock Q4_K_M or a quantize_mix.ps1 build.
+
+.PARAMETER Draft
+    MTP draft head GGUF. Omit to run without speculative decoding (roughly 30% slower).
+
+.PARAMETER Cache
+    Expert cache size in MiB. 3840 was the ceiling on an 8 GB Polaris card.
+
+.EXAMPLE
+    .\start_qwen_mix.ps1 -Model D:\models\MIX2.gguf -Draft D:\models\mtp-Q4_0.gguf
+
+.EXAMPLE
+    .\start_qwen_mix.ps1 -Model D:\models\Q4_K_M.gguf -Draft D:\models\mtp.gguf -Cache 3584 -Context 16384
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]$Model,
+
+    [string]$Draft,
+
+    [int]$Cache = 3840,
+
+    [int]$Context = 8192,
+
+    [int]$Threads = 4,
+
+    [int]$Port = 8098,
+
+    [string]$HostAddress = '127.0.0.1',
+
+    [int]$DraftN = 2,
+
+    [string]$Exe = 'llama-server.exe',
+
+    [switch]$KeepTokenEmbeddingOnGPU,
+
+    [string[]]$ExtraArgs = @()
+)
+
+$ErrorActionPreference = 'Stop'
+
+$Model = (Resolve-Path -LiteralPath $Model).Path
+if ($Draft) { $Draft = (Resolve-Path -LiteralPath $Draft).Path }
+
+$server = (Get-Command $Exe -ErrorAction SilentlyContinue).Source
+if (-not $server) { throw "llama-server not found: $Exe" }
+
+# Polaris is stable on the graphics queue in this build.
+$env:GGML_VK_ALLOW_GRAPHICS_QUEUE = '1'
+
+$args = @(
+    '-m', $Model
+    '-c', $Context
+    '-ngl', '99'
+    '-cmoe'
+    '--moe-cache-mib', $Cache
+    '-fa', 'on'
+    '-ctk', 'q4_0'
+    '-ctv', 'q4_0'
+    '-t', $Threads
+    '-ub', '512'
+    '-b', '2048'
+    '-np', '1'
+    '-lm', 'none'
+    '--host', $HostAddress
+    '--port', $Port
+)
+
+if (-not $KeepTokenEmbeddingOnGPU) {
+    # Decode only does a row lookup here; keeping the matrix in VRAM wastes the
+    # space the expert cache needs more.
+    $args += @('-ot', 'token_embd\.weight=CPU')
+}
+
+if ($Draft) {
+    $args += @(
+        '-md', $Draft
+        '--spec-type', 'draft-mtp'
+        '--spec-draft-n-max', $DraftN
+        '--spec-draft-ngl', 'all'
+    )
+}
+
+$args += $ExtraArgs
+
+Write-Host "llama-server"
+Write-Host "  model  : $Model"
+if ($Draft) { Write-Host "  draft  : $Draft (n=$DraftN)" }
+Write-Host "  cache  : $Cache MiB"
+Write-Host "  context: $Context"
+Write-Host "  listen : http://${HostAddress}:$Port"
+Write-Host ''
+
+& $server @args

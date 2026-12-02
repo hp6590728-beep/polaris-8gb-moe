@@ -1,0 +1,46 @@
+From: rx590-moe contributors <noreply@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:00:00 +0800
+Subject: [PATCH] ggml-cpu: allow AVX2 to use the q2_K_8x8 repack path (experiment)
+
+The x86 backend already ships a hand-written AVX2 implementation of
+ggml_gemv_q2_K_8x8_q8_K / ggml_gemm_q2_K_8x8_q8_K (arch/x86/repack.cpp), but the
+dispatch table only selected it when AVX-512 was available. Every AVX2-only CPU
+(pre-Skylake-X Intel, pre-Zen4 AMD, i.e. all Polaris-era machines) therefore
+always fell back to the un-repacked q2_K path.
+
+This patch relaxes the gate to `avx512 || avx2`.
+
+MEASURED RESULT: it makes things slightly WORSE, so the AVX-512-only gate looks
+deliberate. Paired A/B, same binary, same args, only --repack / -nr differs,
+Qwen3.6-35B-A3B Q2_K, all experts on CPU, 810-token prompt, 96 gen tokens,
+t=4, ctx 2048, Xeon E-2174G (4C8T, AVX2, no AVX-512):
+
+  repack ON  :  81.47 / 81.41 ms per token
+  repack OFF :  77.93 / 79.28 ms per token
+
+Interleaved placement still confirmed to be selected for the 3D MoE tensors
+(CPU_REPACK buffer chosen for blk.N.ffn_gate_exps, op = MUL_MAT_ID).
+
+Interpretation: the 8x8 layout only pays off when the dot-product can use
+AVX-512 VNNI (vpdpbusd). On AVX2 the repack adds activation re-quantization and
+layout overhead without a faster inner loop. Kept as a reproducible negative
+result, not as a recommended change.
+---
+ ggml/src/ggml-cpu/repack.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+index f515c57..9194c64 100644
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -5045,7 +5045,9 @@ static const ggml::cpu::tensor_traits * ggml_repack_get_optimal_repack_type(cons
+             #endif
+         }
+     } else if (cur->type == GGML_TYPE_Q2_K) {
+-        if (ggml_cpu_has_avx512()) {
++        // AVX2 also has a hand-written q2_K_8x8 GEMV/GEMM path (ggml/src/ggml-cpu/arch/x86/repack.cpp),
++        // so do not gate repacking on AVX-512 only.
++        if (ggml_cpu_has_avx512() || ggml_cpu_has_avx2()) {
+             if (cur->ne[1] % 8 == 0) {
+                 return &q2_K_8x8_q8_K;
+             }

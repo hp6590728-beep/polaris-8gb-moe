@@ -1,0 +1,12 @@
+# Normalize line endings so the repository behaves the same on Windows and Linux.
+# Markdown and code are stored with LF; Windows shell scripts keep CRLF.
+* text=auto eol=lf
+
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.patch text eol=lf
+
+*.gguf binary
+*.png  binary
+*.jpg  binary
