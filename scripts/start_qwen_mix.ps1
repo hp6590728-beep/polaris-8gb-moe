@@ -22,6 +22,17 @@
 .PARAMETER Cache
     Expert cache size in MiB. 3840 was the ceiling on an 8 GB Polaris card.
 
+.PARAMETER UBatch
+    Physical batch size. The defaults (512/2048) are what every number in
+    docs/RESULTS.md was measured at. Raising both to 2048 is worth +22% prefill on
+    a 788-token prompt and +30% on a 2,239-token one, changes nothing measurable on
+    decode, and does nothing once the prompt is long enough that attention
+    dominates. See the batching sweep in docs/RESULTS.md before changing it.
+
+.PARAMETER Batch
+    Logical batch size. Must be >= UBatch: llama.cpp clamps the ubatch down to the
+    batch size without warning (src/llama-context.cpp:351).
+
 .EXAMPLE
     .\start_qwen_mix.ps1 -Model D:\models\MIX2.gguf -Draft D:\models\mtp-Q4_0.gguf
 
@@ -40,6 +51,10 @@ param(
     [int]$Context = 8192,
 
     [int]$Threads = 4,
+
+    [int]$UBatch = 512,
+
+    [int]$Batch = 2048,
 
     [int]$Port = 8098,
 
@@ -88,8 +103,8 @@ $args = @(
     '-ctk', 'q4_0'
     '-ctv', 'q4_0'
     '-t', $Threads
-    '-ub', '512'
-    '-b', '2048'
+    '-ub', $UBatch
+    '-b', $Batch
     '-np', '1'
     '-lm', 'none'
     '--host', $HostAddress
@@ -118,6 +133,7 @@ Write-Host "  model  : $Model"
 if ($Draft) { Write-Host "  draft  : $Draft (n=$DraftN)" }
 Write-Host "  cache  : $Cache MiB"
 Write-Host "  context: $Context"
+Write-Host "  batch  : ub $UBatch / b $Batch, $Threads threads"
 Write-Host "  listen : http://${HostAddress}:$Port"
 Write-Host ''
 

@@ -16,6 +16,15 @@
 .PARAMETER Predict
     Number of tokens to generate. 96 is enough to be stable and short enough to iterate.
 
+.PARAMETER UBatch
+    Physical batch size (-ub). 512 is the llama.cpp default and what every timing in
+    docs/RESULTS.md used before the batching sweep. 2048 is worth up to +30% prefill
+    for prompts that fit in one ubatch, and nothing for longer ones.
+
+.PARAMETER Batch
+    Logical batch size (-b). Must be >= UBatch, otherwise llama.cpp silently clamps
+    the ubatch down (src/llama-context.cpp:351).
+
 .EXAMPLE
     .\probe.ps1 -Model D:\m\MIX2.gguf -Draft D:\m\mtp.gguf -Cache 3840 -PromptFile .\prompt_zh.txt -Tag mix2-3840
 #>
@@ -35,6 +44,10 @@ param(
     [int]$Context = 8192,
 
     [int]$Threads = 4,
+
+    [int]$UBatch = 512,
+
+    [int]$Batch = 2048,
 
     [int]$Port = 8098,
 
@@ -81,8 +94,8 @@ $args = @(
     '-ctk', 'q4_0'
     '-ctv', 'q4_0'
     '-t', $Threads
-    '-ub', '512'
-    '-b', '2048'
+    '-ub', $UBatch
+    '-b', $Batch
     '-np', '1'
     '-lm', 'none'
     '--host', '127.0.0.1'
@@ -138,7 +151,7 @@ try {
     } else { 0 }
 
     Write-Host ''
-    Write-Host ("[{0}] cache={1} threads={2}" -f $Tag, $Cache, $Threads)
+    Write-Host ("[{0}] cache={1} threads={2} ub={3} b={4}" -f $Tag, $Cache, $Threads, $UBatch, $Batch)
     Write-Host ("  prompt   : {0} tok in {1:N0} ms  -> {2} tok/s" -f $t.prompt_n, $t.prompt_ms, $prefill)
     Write-Host ("  decode   : {0} tok in {1:N0} ms  -> {2} tok/s  ({3} ms/tok)" -f $t.predicted_n, $t.predicted_ms, $decode, $msPerTok)
 

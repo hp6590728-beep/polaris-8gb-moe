@@ -247,6 +247,7 @@ benchmarks/
 
 - **Single machine, single model family.** Every tuning number comes from one RX 590 GME. The *method* (expert-level offload + custom expert quantization + MTP) should transfer to other Polaris cards and to other MoE models, but the specific cache size (3840 MB) will not.
 - **Quality is one perplexity number.** No MMLU, no code benchmark, no human comparison. Perplexity on one Chinese corpus cannot tell you whether MIX2 will fail your specific task, only that it is measurably further from the reference than MIX3.
+- **The host CPU is part of the measurement.** With `-cmoe`, prefill computes every expert on the CPU and decode computes every cache miss there. This machine is a 4-core Xeon E-2174G with DDR4-2667; more cores or memory bandwidth should move prefill and part of decode, but no second host was tested. See [docs/RESULTS.md](docs/RESULTS.md#what-the-host-cpu-caps).
 - **Windows only.** The scripts are PowerShell. The llama.cpp flags are identical on Linux; only the launcher needs porting.
 - **Qwen3.6-35B-A3B is a specific community model.** Tensor names in the quantization recipe (`ffn_*_exps.weight`) match its GGUF layout. Other architectures need the pattern adjusted.
 
