@@ -52,6 +52,7 @@ param(
     [string]$Image,
     [switch]$PleOnCpu,
     [switch]$NoCmoe,
+    [switch]$Think,
     [int]$CpuMoeLayers = -1,
     [string[]]$ExtraArgs = @()
 )
@@ -139,6 +140,9 @@ try {
             temperature = 0
             seed        = 42
             stream      = $false
+            # thinking is on by default in the chat template and eats the whole
+            # token budget before any answer is emitted, so it is off unless asked
+            chat_template_kwargs = @{ enable_thinking = [bool]$Think }
         } | ConvertTo-Json -Depth 8
         $r = Invoke-RestMethod -Uri "$base/v1/chat/completions" -Method Post -Body $body `
             -ContentType 'application/json' -TimeoutSec 1800

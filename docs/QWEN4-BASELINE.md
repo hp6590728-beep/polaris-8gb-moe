@@ -190,28 +190,57 @@ Two experiments bound how much is left:
   the problem, and the barrier is required for correctness, so it stays.
 - Forcing the non-pinned path makes every copy fall back to staging plus a full
   `ggml_vk_synchronize`, which is much worse.
-- `--load-mode none` (heap tensors instead of mmap) measured 11.2 tok/s decode and
-  26 tok/s prefill, against 15.0 / 33 with mmap on the same afternoon. Both runs
-  were in the degraded state described below, so the comparison is between two
-  warm-ups of the same session, not an absolute rating - but there is no reason to
-  leave the default, which also keeps the zero-copy host pointer path.
+- Forcing the non-pinned path makes every copy fall back to staging plus a full
+  `ggml_vk_synchronize`, which is much worse.
 
-### Conditions behind these numbers
+### Load mode is worth 2.4x on prefill
 
-The matrix above was measured on a cool card with the GGUF already resident. Later
-in the same session, same binary and same flags, the machine reported 15.0 tok/s
-decode but only 33 tok/s prefill, and a few runs later 7.8 tok/s decode. Neither
-the page cache nor the clock could be observed directly (no ACPI or GPU sensor is
-exposed), so this is recorded as an unresolved variance rather than a conclusion:
-decode numbers are reproducible within a few percent on a cool card, prefill is
-not, and a long session degrades both.
+`-lm none` is not a convenience flag on this model, it is required. The expert
+weights are 18 GB of host memory that the cache reads from in 1.8 MB runs; with
+`mmap` those runs are file-backed pages and most of them are not resident, so
+prefill streams them back off the SSD. One variable changed, same binary, same
+prompt:
+
+| load mode | prefill (900 tok, ub 128) | decode |
+|---|---|---|
+| `-lm none` | 78.1 - 78.8 tok/s | 15.8 - 16.0 tok/s |
+| `-lm auto` (mmap) | 33.0 tok/s | 15.04 tok/s |
+
+Decode barely notices because a token only touches ~425 MB and the OS keeps that
+much resident; prefill touches nearly every expert and pays full disk bandwidth.
+Both `bench-qwen4.ps1` and `serve-qwen4.ps1` pass `-lm none`. A run that omits it
+is not comparable to the table above - this is exactly where an earlier round of
+hand-run numbers (10-11 tok/s decode, 33 tok/s prefill) came from.
+
+Thermal throttling is ruled out as a factor by LiteMonitor's 1-minute history for
+the day: GPU temperature never exceeded 68 C, GPU clock reached 1420 MHz during the
+runs, CPU peaked at 83 C with the clock pinned at 4291 MHz. The card is not hot,
+it is waiting on memory.
 
 So the decode ceiling on this card, at Q4_K_M precision and 8 GB of VRAM, is
 around 15.5-16 tok/s: the bytes that must move per token are fixed by the cache
-hit rate, and the cache size is fixed by VRAM. Going faster would require either
-more VRAM, a lower-bit expert format (which changes the weights), or a pipelined
-double-buffered expert prefetch that overlaps layer i+1's copies with layer i's
-compute - a much larger change than this patch.
+hit rate, and the cache size is fixed by VRAM. A cross-layer prefetch would not
+help even in principle - layer i+1's expert selection is computed from layer i's
+output, so there is nothing to prefetch ahead of the router. The only overlap left
+is speculative (reuse the previous token's expert set for the next one into a
+second slot bank), which halves the usable cache and is not implemented here.
+
+### What an overlap would be worth, and why it is not a patch
+
+A token costs ~63 ms. At the measured 6.7 GB/s the ~425 MB of expert copies account
+for roughly 40-45 ms of that, leaving ~20 ms of actual compute - which is also why
+the GPU sits at 30-70% load with the clock between 600 and 1420 MHz. If those
+copies ran under the compute instead of in front of it, the same token would take
+~40 ms, or ~25 tok/s. That is the whole remaining upside, and it needs the copy for
+layer i+1 to be enqueued *before* layer i's matmuls.
+
+The router blocks the simple version: `build_lookup` is handed the current layer's
+`selected_experts`, which come from that layer's own hidden state, so at the time
+layer i is computing there is no valid selection for layer i+1. Making it work
+means speculating the next token's expert set (token-to-token overlap is high but
+not free), adding a scratch VRAM buffer plus a VRAM-to-VRAM promotion step, and
+paying for the wrong guesses. That trades ~1.7 GB of the expert cache for latency
+hiding, so it is a research project, not a flag.
 
 ## Reproduction
 
@@ -220,7 +249,7 @@ Recommended operating points:
 | use | command |
 |---|---|
 | everyday chat, 32k context | `serve-qwen4.ps1` (32k, cache 4096, ub 1024, t3): 15.0 decode / 159 prefill |
-| decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.5 decode / 80 prefill |
+| decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.8-16.0 decode / 79 prefill |
 | vision | add `-Mmproj mmproj-*.gguf -MmprojOnCpu`: 14.5 decode, 19.5 image prefill |
 
 ```

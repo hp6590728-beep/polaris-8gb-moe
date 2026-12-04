@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-04 (evening) — the Qwen4 "variance" was mmap, and vision now actually answers
+
+- Found the cause of the numbers that did not reproduce in the late-afternoon runs.
+  It was not heat and not the page cache: `-lm auto` (mmap) makes prefill read the
+  18 GB of expert weights back off the SSD. One variable, same binary, same prompt:
+  `-lm none` 78.1-78.8 tok/s prefill and 15.8-16.0 decode, `-lm auto` 33.0 prefill
+  and 15.04 decode. Both scripts already pass `-lm none`; the outliers were
+  hand-run commands that did not.
+- Thermal throttling is ruled out with LiteMonitor's 1-minute history: GPU peak
+  68 C, GPU clock up to 1420 MHz, CPU peak 83 C at a pinned 4291 MHz.
+- `bench-qwen4.ps1` now disables Qwen4's default thinking in image mode. Without it
+  the whole token budget went to `reasoning_content` and the answer came back
+  empty - the vision runs looked slower than they were and printed nothing.
+  `-Think` restores the old behaviour. Verified again end to end: a 512x512 image
+  containing "7391" is read back as `7391`.
+- Re-measured the documented operating points with the corrected command set:
+  4k / cache 4992 / ub 128 -> 15.75-16.03 decode, 78.5 prefill; 32k / 4096 / ub
+  1024 -> 15.54 decode, 156 prefill.
+- Documented why the remaining overlap idea is not a patch: cross-layer prefetch is
+  impossible because layer i+1's expert selection comes from layer i's output, so
+  the copies (40-45 ms of a 63 ms token) cannot be hidden behind the compute
+  (about 20 ms) without speculative selection.
+
 ## 2026-12-04 — Qwen4 baseline, vision, and a Vulkan indexer patch
 
 - Added `docs/QWEN4-BASELINE.md`: the full Qwen4-35B-A3B Q4_K_M matrix on the same
@@ -16,7 +39,7 @@
   decode, 19.5 tok/s image prefill. Projector on GPU: 10.7 tok/s decode, 47 tok/s
   image prefill.
 - Added `scripts/bench-qwen4.ps1` (text and image modes), `scripts/serve-qwen4.ps1`
-  (now defaults to the measured operating point: 32k ctx, cache 4768, ub 128, t3,
+  (now defaults to the measured operating point: 32k ctx, cache 4096, ub 1024, t3,
   MTP off) and updated `scripts/probe.ps1` for the single `-ot` list form.
 
 ## 2026-12-04 — Project renamed to Ember
