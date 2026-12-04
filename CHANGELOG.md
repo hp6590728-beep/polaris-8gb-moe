@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-04 (final) — the deliverables in one page
+
+- Added `docs/MAIN-RESULTS.md`, linked from the top of both READMEs: the three
+  results this repository stands behind, with the numbers side by side —
+  Qwen3.6-35B-A3B Q4_K_M text (22.50 tok/s decode), Qwen4-35B-A3B Q4_K_M text
+  (15.75-16.03 tok/s decode at 4k, 15.54 at 32k), and Qwen4 Q4_K_M with its
+  `mmproj` projector (14.5-14.6 tok/s decode, images read correctly), all on the
+  same RX 590 GME. It also states what the numbers are not: prefill rates come
+  from different prompt lengths, Qwen3.6 here has no vision projector, and the
+  decode ceiling is PCIe bandwidth, not a missing flag.
+
 ## 2026-12-04 (evening) — the Qwen4 "variance" was mmap, and vision now actually answers
 
 - Found the cause of the numbers that did not reproduce in the late-afternoon runs.

@@ -6,6 +6,8 @@
 
 Ember is a complete, reproducible record of squeezing Qwen3.6-35B-A3B onto an RX 590 GME (8 GB, 256 GB/s) using a self-compiled Vulkan backend, expert-level CPU offload, speculative decoding, and **custom mixed-precision quantization**.
 
+**The three deliverables of this repository, with numbers, in one page: [docs/MAIN-RESULTS.md](docs/MAIN-RESULTS.md)** — Qwen3.6 Q4_K_M (text), Qwen4 Q4_K_M (text), and Qwen4 Q4_K_M with its vision projector.
+
 If you own an RX 470 / 480 / 570 / 580 / 590, this is for you. Those cards were dropped from ROCm in v5.x and are ignored by every mainstream inference guide. They still work — they just need to be configured differently from an RTX card.
 
 ```
