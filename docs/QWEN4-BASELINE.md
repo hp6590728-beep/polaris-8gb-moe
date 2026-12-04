@@ -190,6 +190,21 @@ Two experiments bound how much is left:
   the problem, and the barrier is required for correctness, so it stays.
 - Forcing the non-pinned path makes every copy fall back to staging plus a full
   `ggml_vk_synchronize`, which is much worse.
+- `--load-mode none` (heap tensors instead of mmap) measured 11.2 tok/s decode and
+  26 tok/s prefill, against 15.0 / 33 with mmap on the same afternoon. Both runs
+  were in the degraded state described below, so the comparison is between two
+  warm-ups of the same session, not an absolute rating - but there is no reason to
+  leave the default, which also keeps the zero-copy host pointer path.
+
+### Conditions behind these numbers
+
+The matrix above was measured on a cool card with the GGUF already resident. Later
+in the same session, same binary and same flags, the machine reported 15.0 tok/s
+decode but only 33 tok/s prefill, and a few runs later 7.8 tok/s decode. Neither
+the page cache nor the clock could be observed directly (no ACPI or GPU sensor is
+exposed), so this is recorded as an unresolved variance rather than a conclusion:
+decode numbers are reproducible within a few percent on a cool card, prefill is
+not, and a long session degrades both.
 
 So the decode ceiling on this card, at Q4_K_M precision and 8 GB of VRAM, is
 around 15.5-16 tok/s: the bytes that must move per token are fixed by the cache
