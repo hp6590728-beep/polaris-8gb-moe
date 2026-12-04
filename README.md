@@ -1,6 +1,6 @@
 # polaris-8gb-moe
 
-**Running a 35B-parameter MoE language model at 25 tok/s on a 2018 AMD Polaris GPU — no ROCm, no CUDA, no cloud.**
+**Running a 35B-parameter MoE language model at 24.3 tok/s on a 2018 AMD Polaris GPU — 22.5 tok/s of it with no quality change at all.**
 
 A complete, reproducible record of squeezing Qwen3.6-35B-A3B onto an RX 590 GME (8 GB, 256 GB/s) using a self-compiled Vulkan backend, expert-level CPU offload, speculative decoding, and **custom mixed-precision quantization**.
 
@@ -9,8 +9,13 @@ If you own an RX 470 / 480 / 570 / 580 / 590, this is for you. Those cards were 
 ```
 RX 590 GME 8GB · Xeon E-2174G · 64GB DDR4-2667 · Windows 11 · Vulkan
 Qwen3.6-35B-A3B (35B total / 3B active, 256 experts, 40 layers)
-→ 24.87 tok/s decode, 80.5 tok/s prefill, 8K context
+
+Q4_K_M, dense tensors requantized   → 24.29 tok/s decode, 121 tok/s prefill, PPL +1.5%
+Q4_K_M, untouched                   → 22.50 tok/s decode,  92 tok/s prefill, no quality change
+MIX2 (experts at q2_K)              → 24.87 tok/s decode,  80 tok/s prefill, PPL +19.5%
 ```
+
+The three lines are the same model on the same card at three points on the quality curve. Since a 19% perplexity increase is too much for real work, **Q4 is the baseline this repo stands behind**, and everything below about engine behaviour was measured on it.
 
 > **Pinned versions.** The numbers here were produced with llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1` (Vulkan inference) and `b12858` (CPU `llama-quantize`). The flags `--moe-cache-mib`, `--spec-type draft-mtp` and `-cmoe` change between releases; if you build a different commit, check `llama-server --help` before assuming they behave the same.
 
@@ -66,6 +71,21 @@ decode: 96 tokens in 3.86 s    → 24.87 tok/s (40.2 ms/token)
 speculative acceptance: 0.737, mean accepted length 2.47
 ```
 
+### The Q4 line, measured separately
+
+Different protocol — `eval_zh.txt` (1,144 prompt tokens, 200 generated), `temp 0`, MTP draft q4_0, `-fa on`, `-ctk/-ctv q4_0`, 8K context. Cache and ubatch are the only things that vary, so the rows compare cleanly against each other but **not** against the 5,283-token table above.
+
+| Build | Cache | ubatch | Decode | Prefill | PPL |
+|---|---|---|---|---|---|
+| Q4_K_M, untouched | 4096 | 512 | 22.18 | 164 | 6.7609 ± 0.544 |
+| **Q4_K_M, untouched** | **4096** | **256** | **22.50 / 22.59** | 92 | same file |
+| Q4DENSE5 (dense → q5_0/q5_1) | 4864 | 512 | **24.29** | 121 | 6.8596 ± 0.551 |
+| Q6DENSE (dense → q6_K) | 4096 | 512 | 20.36 | — | not run |
+
+Rows 1–2 are the same file: **ubatch 256 is worth +1.6% for free**, and costs prefill throughput. Row 3 is the +15% figure, and it buys that with 1.5% perplexity. Row 4 is the counter-example that explains the whole dense-tensor story below.
+
+4096 MB is a hard ceiling for the untouched model — 4608 fails to allocate at `-ub 512`, at `-ub 256`, and at `-c 4096`. The failing allocation is 763 MB, and Q4DENSE5 only fits 4864 because it is 0.63 GiB smaller.
+
 ---
 
 ## The three things that actually matter
@@ -117,6 +137,33 @@ Result: 19.13 GB → 11.21 GB, experts at 2.625 bit, everything else untouched a
 
 - Without `--pure`, the `Q4_K_M` mixed recipe *upgrades* attention from q4_K to q6_K and the output grows to **20.05 GB** — larger than the input.
 - Quantizing takes 3–9 minutes. Run it as a detached process; if the parent shell is killed mid-write you get a file with an unwritten GGUF header that fails with `invalid magic characters`.
+
+---
+
+## Why the dense tensors have to stay Q8_0
+
+The obvious move on a VRAM-starved card is to shrink the 1.9 GiB of non-expert weights: stock Q4_K_M ships them at Q8_0, while every published recipe uses Q6_K there. It costs 432 MiB, it is the single largest per-token read, and it looks free.
+
+It is not. The Vulkan backend prints the device's feature set on every start:
+
+```
+fp16: 0 | bf16: 0 | fp4: 0 | int dot: 0 | matrix cores: none
+```
+
+Polaris under the AMD proprietary driver exposes **no integer dot product and no fp16 arithmetic**. There is no DP4A path and no half-rate fp16 path. Every quantized matvec therefore runs `dequantize4()` in fp32 and then fp32 FMA, which makes the dense path **limited by dequantization ALU, not by bandwidth**. Measured, same protocol, same cache:
+
+| Dense type | bpw | Size | Dequant work | Decode |
+|---|---|---|---|---|
+| Q8_0 (stock) | 8.5 | 1.9 GiB | one multiply per weight, no bit packing | **22.18** |
+| Q5_1 / Q5_0 | 6.0 / 5.5 | 1.27 GiB | nibble unpack + min | 22.51 at equal hit rate |
+| Q6_K | 6.56 | 1.47 GiB | 6-bit unpack inside 256-weight superblocks | **20.36** |
+| Q4_0 | 4.5 | 1.03 GiB | nibble unpack | PPL 7.375, rejected |
+
+Q8_0 is the **fastest** dense format on this card despite being the largest, because its dequantization is a single multiply. Q6_K saves 432 MiB and loses 8.2%.
+
+That also explains why the Q4DENSE5 build's +15% does not come from the format: at equal hit rate it is worth +0.7 ms/token. All the gain is the 0.63 GiB it frees for cache slots, which lifts the hit rate from 81.8% to 84.9% and drops the upload from 91 to 76 MiB/token.
+
+If you build DENSE5 yourself, `scripts/requant_dense.py` streams the GGUF, copies all 120 expert tensors byte for byte, and requantizes only the dense ones. `scripts/dense-q6k.types.txt` does the same through stock `llama-quantize --tensor-type-file`; it works because `llama-quant.cpp` skips tensors whose current type already equals the target (`bool quantize = cur_type != new_type;`), so the experts are copied rather than round-tripped. The Q6_K output is kept in the repo only as the measured counter-example.
 
 ---
 
@@ -199,6 +246,13 @@ Negative results are half the value here. All of these were measured, not assume
 | MoE cache eviction tuning (`crf_half_life` 128→2048, `n_class` 8→12, recompiled) | 21.73 tok/s — inside noise, reverted |
 | `-ncmoe 8` + 4608/5120 MB cache | Out of device memory at load |
 | `GGML_VK_NO_BARRIER`, `DISABLE_FUSION`, `DISABLE_ASYNC` | Crash or slower in every configuration |
+| Dense tensors → Q6_K (`--tensor-type-file`, experts copied byte-exact) | 20.36 tok/s against 22.18 — −8.2% for 432 MiB |
+| Dense tensors → Q4_0 | 18.24 GB, PPL 7.375 against 6.761 — rejected on quality |
+| Q4_K shader: hoist activation loads out of the row loop | 24.31 against 24.29, inside noise; the compiler already commons them |
+| Rows per workgroup for the standard-quant matvec, 2 → 4 | `vk::Queue::submit: ErrorDeviceLost`, reverted |
+| MTP draft → Q2_K / Q3_K_M | 861 / 1000 MiB against 1011; the 248k-entry embedding dominates, so the saving is not worth touching it |
+| `--moe-cache-cpu-share 0.25 / 0.5` on Q4 | 18.98 / 20.94 against 21.07 |
+| Static hot-expert pinning (offline replay of a real trace) | Best possible static top-1811 set reaches 80.7% hit rate against 75.4% online; the ceiling is +1 point, not worth a rebuild |
 
 Details and logs: [`docs/WHY-NOT-STRATA.md`](docs/WHY-NOT-STRATA.md).
 
@@ -227,19 +281,41 @@ docs/
   HARDWARE.md          exact machine spec and why each part matters
   RESULTS.md           full benchmark matrix, all configurations
   QUANT-RECIPE.md      how to build MIX2 / MIX3, with the two pitfalls
+  Q4DENSE5-recipe.md   the dense-only requant, written up on its own
   BUILD.md             compiling llama.cpp Vulkan on Windows + Polaris
   WHY-NOT-STRATA.md    analysis of why deeper memory tiering does not help here
 scripts/
   quantize_mix.ps1     build a mixed-precision GGUF
+  requant_dense.py     requantize only the dense tensors, experts copied byte-exact
+  dense-q6k.types.txt  --tensor-type-file for the Q6_K counter-example
   start_qwen_mix.ps1   tuned launcher
+  serve-q4.ps1         Q4 launcher, three profiles (fast-decode / fast-prefill / lossless)
   probe.ps1            single-configuration benchmark harness
+  probe_trace.ps1      the same, with cache-trace capture and cache-size mapping
 patches/
   0001-repack-q2K-enable-avx2.patch
 benchmarks/
   README.md            measurement protocol
   corpus/eval_zh.txt   the text used for the perplexity numbers
+  corpus/ppl_mix.txt   the second corpus used for all Q4 perplexity runs
   perplexity/*.log     raw llama-perplexity output for all three builds
 ```
+
+---
+
+## Next: Qwen4
+
+Qwen3.6-35B-A3B is the model this repo was built around. The next target is Qwen4's MoE variant, and the plan is to start from the measurement protocol rather than from flags.
+
+What carries over unchanged:
+
+- **Expert-level offload with a fixed VRAM cache.** Hit rate is what sets decode speed; everything else is detail. Budget the cache before touching anything else.
+- **Measure speculative acceptance first.** Step time and accepted length multiply, so a change that helps one and hurts the other is easy to misread.
+- **The `int dot: 0` / `fp16: 0` constraint.** Every quantization decision has to be validated in tokens/s. Smaller is routinely slower on this card, and the dense-tensor section above is the proof.
+
+What has to be re-derived: the tensor inventory and every regex in the quant recipe, the cache ceiling (a function of file size and KV shape, not a constant), and the bytes per expert slot — a different expert count or `n_ff` changes how many slots a GiB buys.
+
+No numbers are claimed for Qwen4 yet. The first thing committed for it will be a baseline, not a tuned configuration.
 
 ---
 

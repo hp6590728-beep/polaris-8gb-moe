@@ -1,6 +1,6 @@
 # polaris-8gb-moe
 
-**在 2018 年的 AMD Polaris 显卡上，用 25 tok/s 跑 35B 参数的 MoE 大模型——不用 ROCm，不用 CUDA，不联网。**
+**在 2018 年的 AMD Polaris 显卡上，用 24.3 tok/s 跑 35B 参数的 MoE 大模型——其中 22.5 tok/s 完全不损失质量。**
 
 这里记录了把 Qwen3.6-35B-A3B 塞进 RX 590 GME（8 GB 显存，256 GB/s）的完整过程：自编译 Vulkan 后端、专家级 CPU 卸载、投机解码，以及**自建混合精度量化**。
 
@@ -9,8 +9,13 @@
 ```
 RX 590 GME 8GB · Xeon E-2174G · 64GB DDR4-2667 · Windows 11 · Vulkan
 Qwen3.6-35B-A3B（35B 总参数 / 3B 激活，256 专家，40 层）
-→ 解码 24.87 tok/s，预填充 80.5 tok/s，8K 上下文
+
+Q4_K_M，密集张量重压   → 解码 24.29 tok/s，预填充 121 tok/s，PPL +1.5%
+Q4_K_M，原样不动       → 解码 22.50 tok/s，预填充  92 tok/s，质量零变化
+MIX2（专家 q2_K）      → 解码 24.87 tok/s，预填充  80 tok/s，PPL +19.5%
 ```
+
+三行是同一个模型、同一张卡、质量曲线上的三个点。19% 的困惑度涨幅在真实任务里没法接受，所以**本仓库以 Q4 为基准**，下面所有关于引擎行为的结论都是在 Q4 上测的。
 
 > **版本锁定。** 本文数字来自 llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1`（Vulkan 推理）和 `b12858`（CPU 版 `llama-quantize`）。`--moe-cache-mib`、`--spec-type draft-mtp`、`-cmoe` 这几个参数在不同版本间会变；换 commit 编译前先用 `llama-server --help` 核对。
 
@@ -57,6 +62,21 @@ RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——�
 | **MIX2** | **q2_K** | **11.21 GB** | **2.78** | **24.87** | **80.5** |
 
 调优前的基线是 18.63 tok/s，全套工作净提升 **+33.5%**。
+
+### Q4 那一组是单独测的
+
+换了协议：`eval_zh.txt`（1144 个提示 token，生成 200），`temp 0`，MTP 草稿 q4_0，`-fa on`，`-ctk/-ctv q4_0`，8K 上下文。只有缓存和 ubatch 在变，所以这几行之间可以横比，但**不能**和上面 5283 token 那张表混比。
+
+| 版本 | 缓存 | ubatch | 解码 | 预填充 | PPL |
+|---|---|---|---|---|---|
+| Q4_K_M 原样 | 4096 | 512 | 22.18 | 164 | 6.7609 ± 0.544 |
+| **Q4_K_M 原样** | **4096** | **256** | **22.50 / 22.59** | 92 | 同一个文件 |
+| Q4DENSE5（密集 → q5_0/q5_1） | 4864 | 512 | **24.29** | 121 | 6.8596 ± 0.551 |
+| Q6DENSE（密集 → q6_K） | 4096 | 512 | 20.36 | — | 未测 |
+
+前两行是同一个文件：**ubatch 512→256 白捡 +1.6%**，代价是预填充变慢。第三行就是那个 +15%，用 1.5% 困惑度换来的。第四行是反例，解释了下面那节的全部内容。
+
+原版模型的缓存 4096 MB 是硬顶：4608 在 `-ub 512`、`-ub 256`、`-c 4096` 三种方式下全部分配失败（失败在 763 MB 那次）。Q4DENSE5 能上 4864，只是因为它小了 0.63 GiB。
 
 ---
 
@@ -107,6 +127,33 @@ llama-quantize --allow-requantize --pure `
 
 - 不加 `--pure`，`Q4_K_M` 的混合规则会把 attention 从 q4_K **升级**到 q6_K，产物涨到 **20.05 GB**，比原文件还大。
 - 量化要 3–9 分钟。必须用独立进程跑；父进程被杀会留下 GGUF 头未回填的半成品，加载报 `invalid magic characters`。
+
+---
+
+## 密集张量为什么必须留在 Q8_0
+
+显存吃紧时最直觉的动作是压那 1.9 GiB 非专家权重：官方 Q4_K_M 在这是 Q8_0，而所有公开配方在这几处用 Q6_K。能省 432 MiB，又是每 token 最大的一笔读取，看着像白捡。
+
+不是。Vulkan 后端每次启动都会打印设备能力：
+
+```
+fp16: 0 | bf16: 0 | fp4: 0 | int dot: 0 | matrix cores: none
+```
+
+Polaris 在 AMD 专有驱动下**既没有整数点积，也没有 fp16 运算**——没有 DP4A 通路，也没有两倍速的半精度通路。所有量化矩阵乘只能走"fp32 反量化 + fp32 FMA"，于是密集路径是**反量化 ALU 受限，而不是带宽受限**。同协议、同缓存实测：
+
+| 密集格式 | bpw | 体积 | 反量化成本 | 解码 |
+|---|---|---|---|---|
+| Q8_0（原版） | 8.5 | 1.9 GiB | 每个权重一次乘法，不用拆位 | **22.18** |
+| Q5_1 / Q5_0 | 6.0 / 5.5 | 1.27 GiB | 拆半字节 + min | 同命中率下 22.51 |
+| Q6_K | 6.56 | 1.47 GiB | 256 权重超块里拆 6 bit | **20.36** |
+| Q4_0 | 4.5 | 1.03 GiB | 拆半字节 | PPL 7.375，弃用 |
+
+**Q8_0 是这张卡上最快的密集格式，尽管它体积最大**，因为它的反量化只有一次乘法。Q6_K 省了 432 MiB，慢了 8.2%。
+
+这也解释了 Q4DENSE5 那 +15% 并不来自格式本身：同命中率下它只值 +0.7 ms/token。红利全在它省出的 0.63 GiB 换成了缓存槽位，命中率 81.8% → 84.9%，上传 91 → 76 MiB/token。
+
+想自己造 DENSE5：`scripts/requant_dense.py` 流式重写 GGUF，120 个专家张量逐字节拷贝，只重压密集张量。`scripts/dense-q6k.types.txt` 用官方 `llama-quantize --tensor-type-file` 做同一件事——之所以可行，是因为 `llama-quant.cpp` 里 `bool quantize = cur_type != new_type;`，类型相同就按行拷原样，专家不会被 dequant/requant 往返一遍。Q6_K 那份只作为实测反例留在仓库里。
 
 ---
 
@@ -189,6 +236,13 @@ llama-quantize --allow-requantize --pure `
 | 改 MoE 淘汰策略（`crf_half_life` 128→2048、`n_class` 8→12，重新编译） | 21.73 tok/s，噪声带内，已回滚 |
 | `-ncmoe 8` + 4608/5120 缓存 | 加载阶段显存不足 |
 | `GGML_VK_NO_BARRIER`、`DISABLE_FUSION`、`DISABLE_ASYNC` | 全部崩溃或更慢 |
+| 密集张量压到 Q6_K（`--tensor-type-file`，专家字节级拷贝） | 20.36 对 22.18，为 432 MiB 掉 8.2% |
+| 密集张量压到 Q4_0 | 18.24 GB，PPL 7.375 对 6.761，质量不可接受 |
+| 改 Q4_K shader：把激活值加载提到行循环外 | 24.31 对 24.29，噪声内，编译器本来就做了公共子表达式 |
+| 标准量化的行并行度 2 → 4 | `vk::Queue::submit: ErrorDeviceLost`，已回滚 |
+| MTP 草稿压到 Q2_K / Q3_K_M | 861 / 1000 MiB 对 1011，体积在 24.8 万词表嵌入上，省下来不值当 |
+| Q4 上 `--moe-cache-cpu-share 0.25 / 0.5` | 18.98 / 20.94 对 21.07 |
+| 静态热专家 pinning（用真实 trace 离线回放） | 事后最优的静态 top-1811 也只到 80.7%，在线是 75.4%，上限只有 1 个点，不值得重编译 |
 
 细节与日志：[`docs/WHY-NOT-STRATA.md`](docs/WHY-NOT-STRATA.md)。
 
@@ -216,17 +270,39 @@ docs/
   HARDWARE.md          机器完整配置，以及每个部件为什么重要
   RESULTS.md           全部实测矩阵
   QUANT-RECIPE.md      MIX2 / MIX3 的生成方法，含两个坑
+  Q4DENSE5-recipe.md   只压密集张量的做法，单独成篇
   BUILD.md             Windows + Polaris 上编译 llama.cpp Vulkan
   WHY-NOT-STRATA.md    为什么更深的内存分层在这里无效
 scripts/
   quantize_mix.ps1     生成混合精度 GGUF
+  requant_dense.py     只重压密集张量，专家逐字节拷贝
+  dense-q6k.types.txt  生成 Q6_K 反例用的 --tensor-type-file
   start_qwen_mix.ps1   调优后的启动器
+  serve-q4.ps1         Q4 启动器，三档（fast-decode / fast-prefill / lossless）
   probe.ps1            单配置基准测试
+  probe_trace.ps1      带缓存 trace 采集与缓存容量映射的基准测试
 patches/
   0001-repack-q2K-enable-avx2.patch
 benchmarks/
   README.md            测量协议
+  corpus/ppl_mix.txt   Q4 全部困惑度实验用的第二份语料
 ```
+
+---
+
+## 下一步：Qwen4
+
+Qwen3.6-35B-A3B 是这个仓库的起点。下一个目标是 Qwen4 的 MoE 版本，做法是从测量协议开始，而不是从参数开始。
+
+原样带过去的三条：
+
+- **专家级卸载 + 固定显存缓存。** 命中率决定解码速度，其余都是细节。先把缓存预算定下来，再动别的。
+- **先测投机接受率。** 单步耗时和接受长度是相乘关系，一个变好一个变坏时很容易看反。
+- **`int dot: 0` / `fp16: 0` 这个约束。** 任何量化选择都必须用 tok/s 验证，不能看体积。这张卡上"更小"经常等于"更慢"，上面密集张量那一节就是证据。
+
+需要重新推导的：张量清单和量化配方里的每一条正则、缓存上限（它是文件大小和 KV 形状的函数，不是常数）、每个专家槽位的字节数（专家数或 `n_ff` 一变，1 GiB 能装多少槽就变）。
+
+Qwen4 目前不给任何数字。为它提交的第一个版本会是基线，不是调优后的配置。
 
 ---
 

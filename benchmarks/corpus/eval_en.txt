@@ -1,0 +1,47 @@
+The single most important thing to understand about running a large mixture-of-experts
+model on a GPU with only eight gigabytes of memory is that you are not really limited by
+compute. You are limited by where the weights happen to be sitting when the router asks
+for them.
+
+A dense model of thirty-five billion parameters would need roughly twenty gigabytes at
+four bits per weight, and there is no way to fit that into eight. A sparse model with the
+same parameter count but only three billion active parameters per token is a different
+proposition entirely. At any given moment, only a small fraction of the experts are doing
+work. If you can keep the hot ones on the card and stream the cold ones from system
+memory, you can run the model at a speed that feels almost reasonable.
+
+The maths of that trade is worth spelling out. Each expert in this particular model is
+about one megabyte at the mixed quantization used here, because the experts are small
+relative to the attention weights and the shared layers. With three thousand nine hundred
+slots available you can hold a bit less than forty percent of the ten thousand two hundred
+and forty expert tensors in the model. That sounds like a losing proposition until you
+measure how skewed the routing actually is. A handful of experts per layer absorb a
+disproportionate share of the tokens, and the long tail is genuinely cold.
+
+What makes this hard in practice is that the routing is not static. It depends on the
+prompt, on the language, on whether the model is writing code or prose, and on how far
+into the generation you are. A cache that is optimal for one conversation is merely
+adequate for the next one. The interesting engineering question is not whether to cache
+but how to decide what deserves to stay.
+
+Recency alone is a poor signal. Frequency alone is also a poor signal, because an expert
+that was hot during a long preamble may never be touched again once the model starts
+answering. What you want is something that combines both, decays gracefully, and does not
+collapse when a very long prompt pushes every counter into saturation. That last failure
+mode is subtle and easy to miss: if every hot expert crosses the same threshold, the
+frequency term stops discriminating between them and the policy silently degrades into
+plain least-recently-used.
+
+The other half of the problem is the transfer itself. Every time a cold expert is swapped
+in, a megabyte crosses the bus. Do that fifty times per token and you have spent more time
+moving weights than computing with them. So the cache policy and the upload batching have
+to be designed together. Consecutive experts should land in consecutive slots so that one
+transfer can carry several of them. Misses that are clearly hopeless should be computed on
+the CPU rather than promoted into the cache, because promoting them evicts something that
+was actually earning its place.
+
+None of this is exotic. It is the same set of ideas that operating system page caches have
+used for decades, applied to a working set that happens to be measured in experts instead
+of pages. The interesting part is that the working set is learned rather than declared, so
+the policy has to infer it online, from nothing, while the model is already trying to
+produce useful output. That is the whole game.
