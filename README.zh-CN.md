@@ -1,6 +1,6 @@
 # polaris-8gb-moe
 
-**在 2018 年的 AMD Polaris 显卡上，用 24.3 tok/s 跑 35B 参数的 MoE 大模型——其中 22.5 tok/s 完全不损失质量。**
+**在 2018 年的 AMD Polaris 显卡上，用 24.3 tok/s 跑 35B 参数的 MoE 大模型——其中 22.5 tok/s 保持原版权重不变。**
 
 这里记录了把 Qwen3.6-35B-A3B 塞进 RX 590 GME（8 GB 显存，256 GB/s）的完整过程：自编译 Vulkan 后端、专家级 CPU 卸载、投机解码，以及**自建混合精度量化**。
 
@@ -11,27 +11,37 @@ RX 590 GME 8GB · Xeon E-2174G · 64GB DDR4-2667 · Windows 11 · Vulkan
 Qwen3.6-35B-A3B（35B 总参数 / 3B 激活，256 专家，40 层）
 
 Q4_K_M，密集张量重压   → 解码 24.29 tok/s，预填充 121 tok/s，PPL +1.5%
-Q4_K_M，原样不动       → 解码 22.50 tok/s，预填充  92 tok/s，质量零变化
+Q4_K_M，原样不动       → 解码 22.50 tok/s，预填充  92 tok/s，权重未改动
 MIX2（专家 q2_K）      → 解码 24.87 tok/s，预填充  80 tok/s，PPL +19.5%
 ```
 
 三行是同一个模型、同一张卡、质量曲线上的三个点。19% 的困惑度涨幅在真实任务里没法接受，所以**本仓库以 Q4 为基准**，下面所有关于引擎行为的结论都是在 Q4 上测的。
 
+"原样不动"指的是没有任何张量被重写，不代表输出逐位相同。KV 缓存是 `q4_0` 量化的，这块 GPU 又没有 fp16 运算，所以 token 概率与 CPU 上 f32 跑会有微小差异。同一份权重，浮点噪声。
+
 > **版本锁定。** 本文数字来自 llama.cpp commit `bf062c60187c94a50aa292ed79fda3e1f0e03ab1`（Vulkan 推理）和 `b12858`（CPU 版 `llama-quantize`）。`--moe-cache-mib`、`--spec-type draft-mtp`、`-cmoe` 这几个参数在不同版本间会变；换 commit 编译前先用 `llama-server --help` 核对。
 
 ## 两步跑通
 
-假设 `llama-server.exe` 已在 `PATH`，且已备好 Q4_K_M 模型和 MTP 草稿头，两条命令：
+假设 `llama-server.exe` 已在 `PATH`，且已备好 Q4_K_M 模型和 MTP 草稿头。下面三档是同一个模型、同一张卡，区别只在重压了什么。
 
 ```powershell
-# 1. 生成混合精度专家版本（纯 CPU，3–9 分钟；输出默认是 <输入名>-MIX2.gguf）
-.\scripts\quantize_mix.ps1 -InputModel Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2 -OutputModel Qwen3.6-35B-A3B-MIX2.gguf
+# 第一档——本仓库背书的基准。官方 Q4_K_M 原样，不重写任何张量。
+.\scripts\serve-q4.ps1 -Profile lossless
 
-# 2. 启动
+# 第二档——24.3 tok/s。密集张量压到 q5_0/q5_1，120 个专家张量逐字节不动。
+# 代价是 1.5% 困惑度（同一语料 6.7609 → 6.8596），以及几分钟 CPU 时间。
+python .\scripts\requant_dense.py Qwen3.6-35B-A3B-Q4_K_M.gguf Qwen3.6-35B-A3B-Q4DENSE5.gguf
+.\scripts\serve-q4.ps1 -Profile fast-decode -Model Qwen3.6-35B-A3B-Q4DENSE5.gguf
+
+# 第三档（可选）——专家 q2_K 版本。24.9 tok/s，但 PPL +19.5%，所以它不是基准。
+.\scripts\quantize_mix.ps1 -InputModel Qwen3.6-35B-A3B-Q4_K_M.gguf -Preset mix2
 .\scripts\start_qwen_mix.ps1 -Model Qwen3.6-35B-A3B-MIX2.gguf -Draft mtp-Qwen3.6-35B-A3B-Q4_0.gguf -Cache 3840
 ```
 
-Windows 默认禁止运行未签名脚本，报 `cannot be loaded because running scripts is disabled` 时，先 `Unblock-File .\scripts\*.ps1`，或者用 `powershell -ExecutionPolicy Bypass -File .\scripts\start_qwen_mix.ps1 -Model ...` 调用。
+前两档都走 `serve-q4.ps1`，它有三档：`lossless`（缓存 4096、ubatch 256）、`fast-decode`（4864 / 512）、`fast-prefill`（4352 / 2048）。路径不同就覆盖 `-Model`、`-Draft`、`-Exe`；`lossless` 在不传 `-Model` 时会自动切到原版文件。
+
+Windows 默认禁止运行未签名脚本，报 `cannot be loaded because running scripts is disabled` 时，先 `Unblock-File .\scripts\*.ps1`，或者用 `powershell -ExecutionPolicy Bypass -File .\scripts\serve-q4.ps1 -Profile lossless` 调用。
 
 ---
 
@@ -44,7 +54,7 @@ Polaris（GCN 第四代）没有 ROCm 支持，也没有 INT8 点积指令。现
 | Radeon Pro 580 8 GB（Polaris） | Q4_K_M，`ncmoe 35`，Metal | 9.83 tok/s |
 | RX 480 4 GB | Q4_K_M，`ncmoe 48` | 3.41 tok/s |
 | RX 7800 XT 16 GB（RDNA3，576 GB/s） | Q4_K_M，整层卸载 | ~13 tok/s |
-| **RX 590 GME 8 GB（本仓库）** | **MIX2 + 3840 MB 专家缓存 + MTP** | **24.87 tok/s** |
+| **RX 590 GME 8 GB（本仓库）** | **Q4_K_M + 4096 MB 专家缓存 + MTP** | **22.5 tok/s** |
 > 第三方数据来自 [ToshLLM](https://toshllm.com/es/benchmarks/model/qwen3-coder-30b-a3b) 和 [RunLLMLocal](https://runllmlocal.com/model/qwen3-30b-a3b/) 的社区提交，跑的是 Qwen3-Coder-30B-A3B（128 专家），提示与引擎都不同，只能作量级参考，不是受控对比。只有 RX 590 那一行是本机实测。
 
 RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——因为它卸载的是整个 transformer 层，而我们卸载的是单个专家。这是本仓库唯一的主题：**在小显存卡上，怎么切模型比卡有多快更重要。**
@@ -86,11 +96,11 @@ RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——�
 
 `-cmoe` 把所有专家张量留在内存，只把当前激活的专家按需搬进显存，并用固定大小的池（`--moe-cache-mib`）缓存。35B-A3B 每个 token 只碰约 3B 参数，所以 PCIe 流量远小于整层卸载。
 
-这台机器上 3840 MB 是上限：MIX2 档位下 4352 更慢、4608 加载即分配失败；19 GB 原版下超过 3840 直接 `Compute error`。
+上限不是这张卡的属性，它跟着文件走。本机实测：**原版 Q4_K_M 是 4096 MB**（4608 分配失败）、**Q4DENSE5 是 4864 MB**、**MIX2 是 3840 MB**（4352 更慢，4608 显存不足）。早先文章里那个 3840 来自一次早于 ubatch 256 和密集重压的扫描；任何单个数字都只属于"某个文件 + 某个 ubatch"，不属于 Polaris 这个型号。
 
 ### 2. 把 `token_embd` 挪出显存
 
-token embedding 矩阵在解码阶段只做单行查表，却整块常驻显存。`-ot 'token_embd\.weight=CPU'` 把它挪走几乎零代价，省出约 180 MB，让专家池从 3584 顶到 3840 MB——实测 21.56 → 21.94 tok/s，+1.8%。
+token embedding 矩阵在解码阶段只做单行查表，却整块常驻显存。`-ot 'token_embd\.weight=CPU'` 把它挪走几乎零代价，省出约 180 MB，够多顶一档缓存——发现它的那一轮实测 +1.8%（3584 → 3840 MB；后来的扫描在 ubatch 256 下到了 4096）。
 
 ### 3. MTP 投机解码
 
@@ -159,7 +169,7 @@ Polaris 在 AMD 专有驱动下**既没有整数点积，也没有 fp16 运算**
 
 ## 精度与速度的取舍
 
-在这张卡上"越小越快"并不成立——模型越小能塞进 3840 MB 缓存的专家越多，但位宽降低也会拖低投机解码的接受率（实测：MIX2 为 0.737，全部专家在远端时为 0.551）。
+在这张卡上"越小越快"并不成立——模型越小能塞进专家缓存的专家越多，但位宽降低也会拖低投机解码的接受率（实测：MIX2 为 0.737，全部专家在远端时为 0.551）。
 
 | 档位 | 文件 | BPW | PPL | 解码 | 说明 |
 |---|---|---|---|---|---|
@@ -183,13 +193,14 @@ Polaris 在 AMD 专有驱动下**既没有整数点积，也没有 fp16 运算**
 
 | 档位 | 权重 | 运行开销 | 实际需要内存 |
 |---|---|---|---|
-| MIX2 | 11.21 GB | ~2.5 GB | **16 GB 能跑，24 GB 舒适** |
+| **官方 Q4_K_M（基准）** | **19.13 GB** | ~2.5 GB | **最低 24 GB，32 GB 舒适** |
+| Q4DENSE5 | 18.5 GB | ~2.5 GB | 最低 24 GB，32 GB 舒适 |
 | MIX3 | 14.25 GB | ~2.5 GB | 最低 20 GB，24 GB 舒适 |
-| 官方 Q4_K_M | 19.13 GB | ~2.5 GB | 最低 24 GB，32 GB 舒适 |
+| MIX2（可选） | 11.21 GB | ~2.5 GB | 16 GB 能跑，24 GB 舒适 |
 
 从 64 GB 降到 32 GB 不会改变 tok/s：专家缓存在显存里，权重是顺序读取的。多出来的内存买到的只是"同时留几个量化版本不重复读盘"和一并发浏览器/IDE 的余量。
 
-这里用 64 GB 只是工作站本来就这样。**一台 16 GB 的机器跑 MIX2 + 3840 MB 缓存，按内存账目推算速度不变**，只要不同时跑别的吃内存的东西。这一条是算出来的，没有在 16 GB 机器上实测。
+这里用 64 GB 只是工作站本来就这样。**一台 16 GB 的机器跑 MIX2 + 3840 MB 缓存，按内存账目推算速度不变**，只要不同时跑别的吃内存的东西；Q4 基准档要 24 GB，因为文件本身就 19 GB。这一条是算出来的，没有在 16 GB 机器上实测。
 
 ---
 
@@ -204,19 +215,20 @@ Polaris 在 AMD 专有驱动下**既没有整数点积，也没有 fp16 运算**
 # 2. 准备基础模型
 #    Qwen3.6-35B-A3B-Q4_K_M.gguf   （约 19 GB）
 #    mtp-Qwen3.6-35B-A3B-Q4_0.gguf （草稿头，约 1 GB）
-# 3. 生成混合档位
-.\scripts\quantize_mix.ps1 -InputModel path\to\Q4_K_M.gguf -Preset mix2
+# 3. 原样跑——这就是基准，4096 缓存下 22.5 tok/s
+.\scripts\serve-q4.ps1 -Profile lossless
 
-# 4. 启动
-.\scripts\start_qwen_mix.ps1 -Model path\to\MIX2.gguf -Draft path\to\mtp-Q4_0.gguf
+# 4. 可选：只重压密集张量，然后跑 24.3 tok/s 那一档
+python .\scripts\requant_dense.py path\to\Q4_K_M.gguf path\to\Q4DENSE5.gguf
+.\scripts\serve-q4.ps1 -Profile fast-decode -Model path\to\Q4DENSE5.gguf
 ```
 
-服务监听 `127.0.0.1:8098`，提供 OpenAI 兼容接口。
+服务监听 `127.0.0.1:8080`，提供 OpenAI 兼容接口。
 
 测自己的卡：
 
 ```powershell
-.\scripts\probe.ps1 -Model path\to\MIX2.gguf -Draft path\to\mtp.gguf -Cache 3840 -Tag baseline
+.\scripts\probe.ps1 -Model path\to\Qwen3.6-35B-A3B-Q4_K_M.gguf -Draft path\to\mtp.gguf -Cache 4096 -Tag baseline
 ```
 
 ---
@@ -259,7 +271,9 @@ MIX2 的 40.2 ms/token 大致拆成：
 | MTP 草稿模型 | ~6 ms | 它本身是净赚的 |
 | 计算与同步 | ~8 ms | Polaris 没有 INT8 点积 |
 
-约 25 ms 与专家缓存无关。这就是为什么继续缩小模型收益迅速衰减，也是为什么这张卡靠软件到不了 30+ tok/s。
+约 25 ms 与专家缓存无关。这就是为什么继续缩小模型收益迅速衰减。
+
+也正因为如此，这里不给出"30 tok/s 是软件天花板"这种结论。实测到的只是更窄的一件事：本仓库试过的三处引擎级改动——Q4_K matvec 里把激活值加载提到行循环外、调行并行度、去 barrier——要么落在噪声带内，要么直接把驱动打崩。**在这套栈上，显眼的软件杠杆已经用尽；这不等于证明别的路线也走不通。** 一个带整数点积的后端、换一套 attention kernel、或者靠更小的密集占用换来更大的缓存，都可能把这个数字推上去。
 
 ---
 
@@ -308,7 +322,7 @@ Qwen4 目前不给任何数字。为它提交的第一个版本会是基线，�
 
 ## 局限
 
-- **单机、单模型。** 所有调参数字来自一台 RX 590 GME。方法（专家级卸载 + 专家自定量化 + MTP）应当能迁移到其他 Polaris 卡和其他 MoE 模型，但具体的缓存大小（3840 MB）不能照搬。
+- **单机、单模型。** 所有调参数字来自一台 RX 590 GME。方法（专家级卸载 + 专家自定量化 + MTP）应当能迁移到其他 Polaris 卡和其他 MoE 模型，但具体的缓存上限（原版 Q4_K_M 4096 MB、密集重压版 4864 MB）不能照搬。
 - **质量只有一个困惑度数字。** 没跑 MMLU，没跑代码题，也没做人工对比。单篇中文语料的困惑度只能说明 MIX2 离原版比 MIX3 更远，回答不了"它会不会在你的具体任务上出错"。
 - **只有 Windows。** 脚本是 PowerShell。llama.cpp 的参数在 Linux 上完全一样，只有启动器需要移植。
 - **Qwen3.6-35B-A3B 是特定的社区模型。** 量化配方里的张量名（`ffn_*_exps.weight`）对应它的 GGUF 结构，其他架构需要调整匹配规则。

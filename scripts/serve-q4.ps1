@@ -9,7 +9,8 @@
       fast-decode    cache 4864 / ub 512    24.29 tok/s decode, 121 tok/s prefill
       fast-prefill   cache 4352 / ub 2048   22.61 tok/s decode, 164 tok/s prefill
       lossless       cache 4096 / ub 256    22.50 tok/s decode,  92 tok/s prefill
-                     (untouched Q4_K_M, no quality change at all)
+                     (untouched Q4_K_M: no tensor rewritten, but the KV cache is q4_0
+                     and there is no fp16 on this GPU, so output is not bit-identical)
 
     The first two profiles use Q4DENSE5: all 17.3 GiB of Q4_K experts byte-exact, only
     the Q8_0 dense tensors requantized to Q5_0/Q5_1 (PPL 6.76 -> 6.86 on the same corpus).

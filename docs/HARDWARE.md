@@ -85,7 +85,7 @@ A 16 GB machine running MIX2 with a 3840 MB expert cache should reach the same t
 |---|---|---|---|
 | RX 470 4 GB | 4 GB | 224 GB/s | MIX2 only; expert cache ~1.5 GB, expect well under 15 tok/s |
 | RX 480 / 570 4 GB | 4 GB | 224 GB/s | Same as above |
-| RX 480 / 580 8 GB | 8 GB | 256 GB/s | Close to this repo; retune cache size, 3584–3840 MB |
+| RX 480 / 580 8 GB | 8 GB | 256 GB/s | Close to this repo; retune the cache ceiling, 4096 MB on stock Q4_K_M |
 | RX 590 8 GB | 8 GB | 256 GB/s | Direct match |
 | RX 590 GME 8 GB | 8 GB | 256 GB/s | This machine |
 
