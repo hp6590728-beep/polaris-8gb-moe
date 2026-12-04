@@ -20,9 +20,9 @@
 
 .PARAMETER Cache
     Expert cache in MiB (--moe-cache-mib). The card is full at ~7.3 GB, so the
-    ceiling depends on the context: 4992 at 4k, 4928 at 8k, 4864 at 16k, 4768 at
-    32k. One step above the ceiling does not fail to load - it collapses to
-    ~10 tok/s, so keep a little margin.
+    ceiling depends on context and ubatch: 4992 at 4k/ub128, 4608 at 4k/ub1024,
+    4928 at 8k, 4864 at 16k, 4768 at 32k/ub128, 4096 at 32k/ub1024. One step above
+    the ceiling does not fail to load - it collapses to ~10 tok/s, so keep a margin.
 
 .PARAMETER MTP
     Draft tokens per step. 0 disables the head (`-md` is then not passed).
@@ -39,8 +39,8 @@ param(
     [int]$Context = 32768,
     [int]$Port = 8080,
     [int]$Threads = 3,
-    [int]$Cache = 4768,
-    [int]$UBatch = 128,
+    [int]$Cache = 4096,
+    [int]$UBatch = 1024,
     [int]$Batch = 2048,
     [int]$MTP = 0,
     [ValidateSet('q4_0', 'q8_0', 'f16')][string]$KVType = 'q4_0',

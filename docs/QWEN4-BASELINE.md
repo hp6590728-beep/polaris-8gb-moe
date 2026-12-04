@@ -12,8 +12,8 @@ product, PCIe 3.0 x16. Host: 64 GB DDR4, 3 threads used for the model.
 | what | before | after |
 |---|---|---|
 | text decode, 4k ctx | 10.38 tok/s | **15.5 tok/s** (15.4-15.6 across repeats; cache 4992, ub 128, t3) |
-| text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.40 tok/s** (cache 4768, ub 128, t3) |
-| prefill, 900-token prompt | 72.66 tok/s | **130.9 tok/s** |
+| text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.4 tok/s** (cache 4768, ub 128, t3) |
+| prefill, 900-token prompt | 72.66 tok/s | **159.2 tok/s** (ub 1024, cache 4096) |
 | vision decode (image in context) | 11.72 tok/s | **14.64 tok/s** (vision tower on CPU) |
 | vision prefill (image tower on GPU) | 39-41 tok/s | **47.1 tok/s** |
 | perplexity, 8x512 tokens | 4.4897 ± 0.2090 | **4.4897 ± 0.2090** (identical) |
@@ -131,6 +131,9 @@ CHANGELOG) gives 4.4897 +/- 0.20896 both with the patch and with a build of the
 same source where the op still falls back to the CPU. The patched shader computes
 the same fp32 values in a different summation order; the estimate is unchanged to
 four decimals and the greedy 200-token answer is byte-identical to the CPU path.
+At the recommended 32k / cache 4096 / ub 1024 setting the same corpus gives
+4.4853 +/- 0.20806 - a 0.1% difference that comes from the larger prefill batch,
+not from the patch.
 
 ## Vision
 
@@ -153,6 +156,23 @@ Correctness was checked with a 512x512 white image containing the black digits
 "7391": the model answers `7391`. Thinking must be disabled explicitly
 (`chat_template_kwargs: {"enable_thinking": false}`), otherwise the whole token
 budget is spent in `reasoning_content`.
+
+## Prefill and the ub trade-off
+
+Prefill is where a long document is actually paid for, and ubatch is the only knob
+that matters. 900-token prompt, 32k context:
+
+| ub | cache | prefill tok/s | decode tok/s (200 tok) |
+|---|---|---|---|
+| 128 | 4768 | 79.5 | 15.40 |
+| 256 | 4608 | 106.0 | 15.19 |
+| 512 | 4352 | 131.0 | 15.22 |
+| 1024 | 4096 | 159.2 | 15.00 |
+
+Prefill improves 2x from ub 128 to 1024 while decode moves by ~3%, which is barely
+outside the run-to-run spread. The same 1024-token ubatch at 4k context (cache
+4608) gives 158.7 tok/s prefill and 15.39 tok/s decode, so ub 1024 is the right
+default in both cases.
 
 ## Where the remaining time goes
 
@@ -179,6 +199,14 @@ double-buffered expert prefetch that overlaps layer i+1's copies with layer i's
 compute - a much larger change than this patch.
 
 ## Reproduction
+
+Recommended operating points:
+
+| use | command |
+|---|---|
+| everyday chat, 32k context | `serve-qwen4.ps1` (32k, cache 4096, ub 1024, t3): 15.0 decode / 159 prefill |
+| decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.5 decode / 80 prefill |
+| vision | add `-Mmproj mmproj-*.gguf -MmprojOnCpu`: 14.5 decode, 19.5 image prefill |
 
 ```
 # text, 4k context
