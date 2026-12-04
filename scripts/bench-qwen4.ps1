@@ -50,7 +50,8 @@ param(
     [string]$Exe = 'llama-server.exe',
     [string]$Prompt,
     [string]$Image,
-    [switch]$PleOnCpu,
+    [switch]$PleOnCpu = $true,
+    [switch]$MmprojOnCpu,
     [switch]$NoCmoe,
     [switch]$Think,
     [int]$CpuMoeLayers = -1,
@@ -99,7 +100,10 @@ $otList = @('token_embd\.weight=CPU')
 if ($PleOnCpu) { $otList += 'per_layer_token_embd\.weight=CPU' }
 $args += @('-ot', ($otList -join ','))
 
-if ($Mmproj) { $args += @('--mmproj', $Mmproj) }
+if ($Mmproj) {
+    $args += @('--mmproj', $Mmproj)
+    if ($MmprojOnCpu) { $args += '--no-mmproj-offload' }
+}
 if ($Draft -and $MTP -gt 0) {
     $args += @('-md', $Draft, '--spec-type', 'draft-mtp', '--spec-draft-n-max', "$MTP", '--spec-draft-ngl', 'all')
 }

@@ -49,25 +49,29 @@ If Windows refuses to run the scripts (`... cannot be loaded because running scr
 
 ## Qwen4: slower per token, but it sees
 
-Qwen4-35B-A3B also runs here, at **15.5 tok/s decode** with the same untouched Q4_K_M weights, and it keeps its vision tower.
+Qwen4-35B-A3B also runs here, at **15.5-16.0 tok/s decode** with the same untouched Q4_K_M weights, and it keeps its vision tower.
 
 | | Qwen3.6 (the baseline above) | Qwen4 |
 |---|---|---|
-| decode, 4k context | 22.5 tok/s | 15.5 tok/s |
-| decode, 32k context | ~21 tok/s | 15.4 tok/s |
-| prefill, 900-token prompt | 92 tok/s | 159 tok/s |
-| vision | separate `mmproj` file, not included here | works: 14.6 tok/s decode with the tower on the CPU, 47 tok/s image prefill with it on the GPU |
+| decode, short context | 22.5 tok/s at 8k | 15.75-16.03 tok/s at 4k (cache 4992, ub 128) |
+| decode, 32k context | not measured | 15.54 tok/s (cache 4096, ub 1024) |
+| prefill | 92 tok/s on a 5,283-token prompt | 159 tok/s on a 900-token prompt (4k ctx, ub 1024), 78.5 (ub 128) |
+| vision | separate `mmproj` file, not included here | works: 14.5-14.6 tok/s decode with the tower on the CPU, 47 tok/s image prefill with it on the GPU |
 | why the gap | 2.2 GB of experts stay resident | 40 layers x 8 of 256 experts, ~425 MB streamed per token |
+
+Prefill depends on prompt length — 92 and 159 are measured on different inputs and are not a like-for-like comparison; decode is.
 
 Qwen4 needs two things Qwen3.6 does not: a build of llama.cpp master (the `qwen4` pre-tokenizer is not in older releases), and — on cards without `shaderFloat16`, which is every Polaris — `patches/0002-vulkan-fp32-lightning-indexer.patch`. That patch moves the lightning indexer back onto the GPU; without it 10 of the 40 layers run it on the CPU and decode drops to 13.6 tok/s.
 
 ```powershell
-.\scripts\serve-qwen4.ps1                                # 32k context, cache 4096, ub 1024: 15.0 tok/s decode, 159 tok/s prefill
-.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # 15.5 tok/s decode, 80 tok/s prefill
-.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # vision, 14.5 tok/s decode
+.\scripts\serve-qwen4.ps1                                # 32k context, cache 4096, ub 1024: 15.54 tok/s decode, 156 tok/s prefill
+.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # 15.75-16.03 tok/s decode, 78.5 tok/s prefill
+.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # vision, 14.5-14.6 tok/s decode
 ```
 
 Full matrix, VRAM envelope, vision trade-offs and the perplexity check: [docs/QWEN4-BASELINE.md](docs/QWEN4-BASELINE.md).
+
+The scripts default to the paths on the machine these numbers were measured on. To reuse them without editing: `EMBER_QWEN36_DIR`, `EMBER_QWEN36_MTP_DIR`, `EMBER_LLAMA_SERVER_QWEN36`, `EMBER_MODEL_DIR` and `EMBER_LLAMA_SERVER` override those defaults, and `-Model` / `-Draft` / `-Exe` override both.
 
 ---
 
@@ -320,6 +324,8 @@ It is also why this write-up does not claim a hard ceiling of 30 tok/s. What was
 docs/
   HARDWARE.md          exact machine spec and why each part matters
   RESULTS.md           full benchmark matrix, all configurations
+  QWEN4-BASELINE.md    the Qwen4 matrix, vision work points, and the indexer patch
+  MAIN-RESULTS.md      the three deliverables and their numbers on one page
   QUANT-RECIPE.md      how to build MIX2 / MIX3, with the two pitfalls
   Q4DENSE5-recipe.md   the dense-only requant, written up on its own
   BUILD.md             compiling llama.cpp Vulkan on Windows + Polaris
@@ -330,32 +336,39 @@ scripts/
   dense-q6k.types.txt  --tensor-type-file for the Q6_K counter-example
   start_qwen_mix.ps1   tuned launcher
   serve-q4.ps1         Q4 launcher, three profiles (fast-decode / fast-prefill / lossless)
+  serve-qwen4.ps1      Qwen4 launcher
+  bench-qwen4.ps1      Qwen4 benchmark harness, text and image
   probe.ps1            single-configuration benchmark harness
   probe_trace.ps1      the same, with cache-trace capture and cache-size mapping
 patches/
   0001-repack-q2K-enable-avx2.patch
+  0002-vulkan-fp32-lightning-indexer.patch
 benchmarks/
   README.md            measurement protocol
   corpus/eval_zh.txt   the text used for the perplexity numbers
+  corpus/eval_en.txt   the English half of the same protocol
   corpus/ppl_mix.txt   the second corpus used for all Q4 perplexity runs
-  perplexity/*.log     raw llama-perplexity output for all three builds
+  perplexity/*.log     raw llama-perplexity output for every build quoted here
 ```
 
 ---
 
-## Next: Qwen4
+## What transfers to the next model
 
-Qwen3.6-35B-A3B is the model Ember was built around. The next target is Qwen4's MoE variant, and the plan is to start from the measurement protocol rather than from flags.
+Qwen3.6-35B-A3B was the model Ember was built around; Qwen4 is measured above and is now
+the second deliverable. Starting a new model from this protocol rather than from flags is
+what made Qwen4 take an afternoon instead of a week.
 
-What carries over unchanged:
+What carried over unchanged:
 
 - **Expert-level offload with a fixed VRAM cache.** Hit rate is what sets decode speed; everything else is detail. Budget the cache before touching anything else.
 - **Measure speculative acceptance first.** Step time and accepted length multiply, so a change that helps one and hurts the other is easy to misread.
 - **The `int dot: 0` / `fp16: 0` constraint.** Every quantization decision has to be validated in tokens/s. Smaller is routinely slower on this card, and the dense-tensor section above is the proof.
 
-What has to be re-derived: the tensor inventory and every regex in the quant recipe, the cache ceiling (a function of file size and KV shape, not a constant), and the bytes per expert slot — a different expert count or `n_ff` changes how many slots a GiB buys.
-
-No numbers are claimed for Qwen4 yet. The first thing committed for it will be a baseline, not a tuned configuration.
+What had to be re-derived: the pre-tokenizer (a newer llama.cpp), the tensor inventory and
+every regex in the quant recipe, the cache ceiling (a function of file size and KV shape,
+not a constant), the bytes per expert slot, and one engine assumption — the lightning
+indexer's fp16 requirement, which `patches/0002` removes.
 
 ---
 

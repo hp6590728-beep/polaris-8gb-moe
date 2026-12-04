@@ -4,15 +4,15 @@ This is the Qwen4 companion to `docs/RESULTS.md` (which covers Qwen3.6). All num
 below were measured on the same machine, with the same prompt and the same server
 build, and are reported as the server's own `timings` values.
 
-Hardware: RX 590 GME 8 GB (Polaris 30, GCN4). No shaderFloat16, no integer dot
+Hardware: RX 590 GME 8 GB (Polaris 20, GCN4, gfx803). No shaderFloat16, no integer dot
 product, PCIe 3.0 x16. Host: 64 GB DDR4, 3 threads used for the model.
 
 ## TL;DR
 
 | what | before | after |
 |---|---|---|
-| text decode, 4k ctx | 10.38 tok/s | **15.5 tok/s** (15.4-15.6 across repeats; cache 4992, ub 128, t3) |
-| text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.4 tok/s** (cache 4768, ub 128, t3) |
+| text decode, 4k ctx | 10.38 tok/s | **15.5-16.0 tok/s** (cache 4992, ub 128, t3; 15.49-15.60 in the first sweep, 15.75-16.03 after the `-lm none` re-measure) |
+| text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.4-15.5 tok/s** (15.40 at cache 4768, ub 128; 15.54 at cache 4096, ub 1024) |
 | prefill, 900-token prompt | 72.66 tok/s | **159.2 tok/s** (ub 1024, cache 4096) |
 | vision decode (image in context) | 11.72 tok/s | **14.64 tok/s** (vision tower on CPU) |
 | vision prefill (image tower on GPU) | 39-41 tok/s | **47.1 tok/s** |
@@ -174,6 +174,11 @@ outside the run-to-run spread. The same 1024-token ubatch at 4k context (cache
 4608) gives 158.7 tok/s prefill and 15.39 tok/s decode, so ub 1024 is the right
 default in both cases.
 
+This sweep predates the `-lm none` fix in the load-mode section below, which is worth
+about 5% on decode and a lot more on prefill. The ub 1024 row was re-measured after
+that fix at **15.54 tok/s decode and 156 tok/s prefill**; read the other three rows as
+~3% low on decode rather than as a separate finding.
+
 ## Where the remaining time goes
 
 At 15.6 tok/s a token takes 64 ms. Per token, 8 of 256 experts are active in each
@@ -260,7 +265,7 @@ scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Cache 4992 -UBatch 128
 scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Context 32768 -Cache 4768 -UBatch 128 -Threads 3 -Tag q4-32k
 
 # vision, tower on CPU
-scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Mmproj mmproj-Qwen4-35B-A3B-BF16.gguf -Image test.png -Cache 4864 -Threads 3 -ExtraArgs '--no-mmproj-offload' -Tag q4-vis
+scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Mmproj mmproj-Qwen4-35B-A3B-BF16.gguf -Image test.png -Cache 4864 -Threads 3 -MmprojOnCpu -Tag q4-vis
 ```
 
 `GGML_VK_ALLOW_GRAPHICS_QUEUE=1` is set by the script; it was worth a few percent

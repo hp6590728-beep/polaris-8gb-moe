@@ -49,22 +49,24 @@ Windows 默认禁止运行未签名脚本，报 `cannot be loaded because runnin
 
 ## Qwen4：单 token 更慢，但它能看图
 
-Qwen4-35B-A3B 在这张卡上也能跑，同样是未改动的 Q4_K_M 权重，**解码 15.5 tok/s**，而且视觉塔能用。
+Qwen4-35B-A3B 在这张卡上也能跑，同样是未改动的 Q4_K_M 权重，**解码 15.5-16.0 tok/s**，而且视觉塔能用。
 
 | | Qwen3.6（上文基准） | Qwen4 |
 |---|---|---|
-| 解码，4k 上下文 | 22.5 tok/s | 15.5 tok/s |
-| 解码，32k 上下文 | ~21 tok/s | 15.4 tok/s |
-| 预填充，900 token | 92 tok/s | 159 tok/s |
-| 视觉 | 需要单独的 `mmproj` 文件，本仓库未附 | 可用：视觉塔放 CPU 时解码 14.6 tok/s；放 GPU 时图像预填充 47 tok/s |
+| 解码，短上下文 | 22.5 tok/s（8k） | 15.75-16.03 tok/s（4k，缓存 4992，ub 128） |
+| 解码，32k 上下文 | 未测 | 15.54 tok/s（缓存 4096，ub 1024） |
+| 预填充 | 92 tok/s，5,283 token 提示词 | 159 tok/s，900 token 提示词（ub 1024）；ub 128 时 78.5 |
+| 视觉 | 需要单独的 `mmproj` 文件，本仓库未附 | 可用：视觉塔放 CPU 时解码 14.5-14.6 tok/s；放 GPU 时图像预填充 47 tok/s |
 | 差距原因 | 2.2 GB 专家常驻显存 | 40 层 × 每层 256 选 8 个专家，每 token 约 425 MB 走 PCIe |
+
+预填充随提示词长度下降：92 和 159 来自不同长度的输入，不能直接对比；解码才是可比项。
 
 Qwen4 比 Qwen3.6 多两个前提：一是必须用 llama.cpp master 编译（`qwen4` 预分词器老版本没有）；二是没有 `shaderFloat16` 的卡（所有 Polaris）必须打 `patches/0002-vulkan-fp32-lightning-indexer.patch`——它把 lightning indexer 挪回 GPU。不打这个补丁，40 层里有 10 层每 token 都在 CPU 上算，解码只有 13.6 tok/s。
 
 ```powershell
-.\scripts\serve-qwen4.ps1                                # 32k 上下文，缓存 4096，ub 1024：解码 15.0 tok/s，预填充 159 tok/s
-.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # 解码 15.5 tok/s，预填充 80 tok/s
-.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # 视觉，解码 14.5 tok/s
+.\scripts\serve-qwen4.ps1                                # 32k 上下文，缓存 4096，ub 1024：解码 15.54 tok/s，预填充 156 tok/s
+.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # 解码 15.75-16.03 tok/s，预填充 78.5 tok/s
+.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # 视觉，解码 14.5-14.6 tok/s
 ```
 
 完整矩阵、显存边界、视觉两种工作点和困惑度校验：[docs/QWEN4-BASELINE.md](docs/QWEN4-BASELINE.md)。
@@ -330,9 +332,10 @@ benchmarks/
 
 ---
 
-## 下一步：Qwen4
+## 换模型时什么能带过去
 
-Qwen3.6-35B-A3B 是 Ember 的起点。下一个目标是 Qwen4 的 MoE 版本，做法是从测量协议开始，而不是从参数开始。
+Qwen3.6-35B-A3B 是 Ember 的起点；Qwen4 已经测完，写在上面的章节里，是本仓库的第二项交付。
+新模型从这套测量协议起步、而不是从参数起步，是 Qwen4 只花一个下午的原因。
 
 原样带过去的三条：
 
@@ -340,9 +343,7 @@ Qwen3.6-35B-A3B 是 Ember 的起点。下一个目标是 Qwen4 的 MoE 版本，
 - **先测投机接受率。** 单步耗时和接受长度是相乘关系，一个变好一个变坏时很容易看反。
 - **`int dot: 0` / `fp16: 0` 这个约束。** 任何量化选择都必须用 tok/s 验证，不能看体积。这张卡上"更小"经常等于"更慢"，上面密集张量那一节就是证据。
 
-需要重新推导的：张量清单和量化配方里的每一条正则、缓存上限（它是文件大小和 KV 形状的函数，不是常数）、每个专家槽位的字节数（专家数或 `n_ff` 一变，1 GiB 能装多少槽就变）。
-
-Qwen4 目前不给任何数字。为它提交的第一个版本会是基线，不是调优后的配置。
+必须重新推导的：预分词器（要新版 llama.cpp）、张量清单和量化配方里的每一条正则、缓存上限（它是文件大小和 KV 形状的函数，不是常数）、每个专家槽位的字节数，以及一处引擎假设——lightning indexer 对 fp16 的硬性要求，`patches/0002` 把它去掉了。
 
 ---
 

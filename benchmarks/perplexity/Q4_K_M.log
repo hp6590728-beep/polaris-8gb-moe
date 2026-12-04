@@ -1,0 +1,13 @@
+# llama-perplexity, commit bf062c60187c94a50aa292ed79fda3e1f0e03ab1, CPU backend, 4 threads
+# command: llama-perplexity -m Qwen3.6-35B-A3B-Q4_K_M.gguf -f benchmarks/corpus/eval_zh.txt -c 512 --chunks 2 -t 4 --no-warmup
+# machine: RX 590 GME / Xeon E-2174G, Windows 11. Paths stripped.
+
+0.26.654.588 I cmn          init: llama threadpool init, n_threads = 4
+0.26.654.609 I 
+0.26.654.646 I system_info: n_threads = 4 (n_threads_batch = 4) / 8 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.26.654.655 I perplexity: tokenizing the input ..
+0.26.659.533 I perplexity: tokenization took 4.871 ms
+0.26.659.557 I perplexity: calculating perplexity over 2 chunks, n_ctx=512, batch_size=2048, n_seq=4
+0.35 minutes
+1.09.598.759 I perplexity: 42.94 seconds per pass - ETA 1.09.747.033 I Final estimate: PPL = 5.9620 +/- 0.53644
+[1]5.7853,[2]5.9620,

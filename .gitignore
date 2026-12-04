@@ -17,6 +17,8 @@ out/
 
 # Logs and benchmark artifacts
 *.log
+# ...except the perplexity runs this repository quotes: they are the evidence
+!benchmarks/perplexity/*.log
 *.log.err
 logs/
 *.tsv

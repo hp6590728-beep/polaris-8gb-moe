@@ -26,17 +26,23 @@ param(
     [int]$Context = 8192,
     [int]$Port = 8080,
     [int]$Threads = 4,
-    [string]$Model = 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b\Qwen3.6-35B-A3B-Q4DENSE5.gguf',
-    [string]$Draft = 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b-mtp\mtp-Qwen3.6-35B-A3B-Q4_0.gguf',
-    [string]$Exe = 'C:\dev\build-vk\bin\llama-server.exe'
+    [string]$ModelDir = $(if ($env:EMBER_QWEN36_DIR) { $env:EMBER_QWEN36_DIR } else { 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b' }),
+    [string]$DraftDir = $(if ($env:EMBER_QWEN36_MTP_DIR) { $env:EMBER_QWEN36_MTP_DIR } else { 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b-mtp' }),
+    [string]$Model,
+    [string]$Draft,
+    # The Qwen3.6 numbers were measured on this build (the Qwen4 results need build-vk-master).
+    [string]$Exe = $(if ($env:EMBER_LLAMA_SERVER_QWEN36) { $env:EMBER_LLAMA_SERVER_QWEN36 } else { 'C:\dev\build-vk\bin\llama-server.exe' })
 )
 
 $ErrorActionPreference = 'Stop'
 
+if (-not $Model) { $Model = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4DENSE5.gguf' }
+if (-not $Draft) { $Draft = Join-Path $DraftDir 'mtp-Qwen3.6-35B-A3B-Q4_0.gguf' }
+
 # lossless runs the untouched Q4_K_M; dense tensors stay Q8_0 because that is the
 # cheapest format to dequantize on this GPU (no int dot, no fp16, see RESULTS.md)
-if ($Profile -eq 'lossless' -and -not $PSBoundParameters.ContainsKey('Model')) {
-    $Model = 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b\Qwen3.6-35B-A3B-Q4_K_M.gguf'
+if ($Profile -eq 'lossless' -and -not $PSBoundParameters.ContainsKey('Model') -and -not $PSBoundParameters.ContainsKey('ModelDir')) {
+    $Model = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4_K_M.gguf'
 }
 
 $cache, $ub = switch ($Profile) {

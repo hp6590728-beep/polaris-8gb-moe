@@ -1,0 +1,16 @@
+# llama-perplexity, commit bf062c60187c94a50aa292ed79fda3e1f0e03ab1, CPU backend, 4 threads
+# command: llama-perplexity -m <model> -f benchmarks/corpus/ppl_mix.txt -c 512 --chunks 8 -t 4 --no-warmup
+# model: Qwen3.6-35B-A3B-Q4_K_M.gguf
+# machine: RX 590 GME / Xeon E-2174G, Windows 11. Paths stripped.
+# recorded: 2026-12-04, re-run while closing the repository
+0.06.608.634 W llama_model_loader: tensor overrides to CPU are used with mmap enabled - consider using --load-mode none for better performance
+0.50.996.415 I cmn          init: llama threadpool init, n_threads = 4
+0.50.996.750 I 
+0.50.996.798 I system_info: n_threads = 4 (n_threads_batch = 4) / 8 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.50.996.820 I perplexity: tokenizing the input ..
+0.51.003.085 I perplexity: tokenization took 6.257 ms
+0.51.003.128 I perplexity: calculating perplexity over 3 chunks, n_ctx=512, batch_size=2048, n_seq=4
+0.30 minutes
+[1]5.8298,[2]5.9386,[3]6.7607,
+
+1.16.030.759 I perplexity: 25.03 seconds per pass - ETA 1.16.458.725 I Final estimate: PPL = 6.7607 +/- 0.54387

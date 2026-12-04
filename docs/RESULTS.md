@@ -349,6 +349,10 @@ PPL, same corpus, ctx 512, 1835 tokens, `-cmoe`, cache 3072:
 
 +1.5%, inside one standard error. For scale: MIX3 paid +10% PPL for +9% speed.
 
+Both rows were re-run on the same corpus while closing the repository: 6.7607 ± 0.54387
+and 6.8594 ± 0.55146, a 0.003% difference from the numbers above. The raw output is in
+`benchmarks/perplexity/Q4_K_M-mix.log` and `benchmarks/perplexity/Q4DENSE5-mix.log`.
+
 ### The dense gain is smaller than the profile suggested
 
 Cutting 0.63 GiB of dense reads should be ~7 ms. At the same hit rate it measured
@@ -420,7 +424,7 @@ to actual engine code, compiled, and measured. None of them produced a speedup, 
 reasons are worth recording because they close off the direction.
 
 All runs: `Q4DENSE5.gguf`, MTP draft Q4_0, `eval_zh.txt`, 1144 prompt / 200 generated,
-`-cmoe --moe-cache-mib 4864 -ub 512 -fa on -ctz q4_0`. The reference point is 24.29 tok/s.
+`-cmoe --moe-cache-mib 4864 -ub 512 -fa on -ctk q4_0 -ctv q4_0`. The reference point is 24.29 tok/s.
 
 | # | Change | Where | Result |
 |---|--------|-------|--------|

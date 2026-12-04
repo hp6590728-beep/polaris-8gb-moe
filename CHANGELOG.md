@@ -10,6 +10,26 @@
   same RX 590 GME. It also states what the numbers are not: prefill rates come
   from different prompt lengths, Qwen3.6 here has no vision projector, and the
   decode ceiling is PCIe bandwidth, not a missing flag.
+- Corrected the Qwen4 comparison table in both READMEs: the 92 tok/s prefill is a
+  5,283-token measurement and 159 tok/s is a 900-token one, so they are now
+  labelled as not comparable; the 32k decode row states the cache/ub it came from.
+  The stale "15.0 tok/s / 159" line in the quickstart is now 15.54 / 156.
+- `serve-qwen4.ps1` said the default was cache 4768 in its example block while the
+  parameter was 4096. Fixed the comment, not the parameter.
+- `bench-qwen4.ps1` pins the 14 GB per-layer embedding to the CPU by default, as
+  `serve-qwen4.ps1` always did — the documented benchmarks ran that way, the
+  script did not. `-PleOnCpu:$false` opts out. Added `-MmprojOnCpu` so the vision
+  recipe no longer depends on `-ExtraArgs`, which collapses into one string when
+  the script is called with `-File` and fails to start the server.
+- Both serve scripts take their model and server paths from `EMBER_*` environment
+  variables when set, instead of only from hardcoded development paths.
+- Closed the evidence gap on the Q4 dense requant: re-ran `llama-perplexity` on both
+  models over `ppl_mix.txt` and committed the raw logs
+  (`benchmarks/perplexity/Q4_K_M-mix.log`, `Q4DENSE5-mix.log`). They reproduce the
+  documented 6.7609 / 6.8596 to within 0.003% (6.7607 / 6.8594).
+- Fixed `-ctz` → `-ctk` in the third-round command line, "Polaris 30" → "Polaris 20"
+  for the 590 GME, and added `patches/0002` and the Qwen4 files to the repository
+  layout listing.
 
 ## 2026-12-04 (evening) — the Qwen4 "variance" was mmap, and vision now actually answers
 

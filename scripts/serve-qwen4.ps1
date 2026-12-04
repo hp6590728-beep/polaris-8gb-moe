@@ -30,9 +30,9 @@
     991 MB the head takes away from the expert cache; leave it at 0.
 
 .EXAMPLE
-    .\serve-qwen4.ps1                       # 32k context, cache 4768, ~15.4 tok/s
+    .\serve-qwen4.ps1                       # 32k context, cache 4096, ub 1024, ~15.5 tok/s
 .EXAMPLE
-    .\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # ~15.5 tok/s
+    .\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # ~15.8-16.0 tok/s
 #>
 [CmdletBinding()]
 param(
@@ -44,15 +44,21 @@ param(
     [int]$Batch = 2048,
     [int]$MTP = 0,
     [ValidateSet('q4_0', 'q8_0', 'f16')][string]$KVType = 'q4_0',
-    [string]$Model = 'C:\Users\123\Desktop\models\qwen4\Qwen4-35B-A3B-Q4_K_M.gguf',
-    [string]$Draft = 'C:\Users\123\Desktop\models\qwen4\mtp-Qwen4-35B-A3B-Q4_K_M.gguf',
+    [string]$ModelDir = $(if ($env:EMBER_MODEL_DIR) { $env:EMBER_MODEL_DIR } else { 'C:\Users\123\Desktop\models\qwen4' }),
+    [string]$Model,
+    [string]$Draft,
     [string]$Mmproj,
     [switch]$MmprojOnCpu,
-    [string]$Exe = 'C:\dev\build-vk-master\bin\llama-server.exe',
+    [string]$Exe = $(if ($env:EMBER_LLAMA_SERVER) { $env:EMBER_LLAMA_SERVER } else { 'C:\dev\build-vk-master\bin\llama-server.exe' }),
     [string[]]$ExtraArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Paths: -Model/-Draft win, then $ModelDir (default from EMBER_MODEL_DIR),
+# then the names this repository was developed against.
+if (-not $Model) { $Model = Join-Path $ModelDir 'Qwen4-35B-A3B-Q4_K_M.gguf' }
+if (-not $Draft) { $Draft = Join-Path $ModelDir 'mtp-Qwen4-35B-A3B-Q4_K_M.gguf' }
 
 if ($Batch -lt $UBatch) { throw "Batch ($Batch) must be >= UBatch ($UBatch)" }
 
