@@ -53,11 +53,13 @@ Qwen4-35B-A3B 在这张卡上也能跑，同样是未改动的 Q4_K_M 权重，*
 
 | | Qwen3.6（上文基准） | Qwen4 |
 |---|---|---|
-| 解码，短上下文 | 22.5 tok/s（8k） | 15.75-16.03 tok/s（4k，缓存 4992，ub 128） |
+| 解码，短上下文 | 22.5 tok/s（8k，带 MTP 草稿头） | 15.75-16.03 tok/s（4k，缓存 4992，ub 128） |
 | 解码，32k 上下文 | 未测 | 15.54 tok/s（缓存 4096，ub 1024） |
 | 预填充 | 92 tok/s，5,283 token 提示词 | 159 tok/s，900 token 提示词（ub 1024）；ub 128 时 78.5 |
 | 视觉 | 需要单独的 `mmproj` 文件，本仓库未附 | 可用：视觉塔放 CPU 时解码 14.5-14.6 tok/s；放 GPU 时图像预填充 47 tok/s |
-| 差距原因 | 2.2 GB 专家常驻显存 | 40 层 × 每层 256 选 8 个专家，每 token 约 425 MB 走 PCIe |
+| 每 token 上传量（同条件实测） | 120 MiB，命中率 77.8% | 27.2 MiB，命中率 95.3% |
+
+去掉草稿头、同一个二进制、同一提示词、同样 4608 MiB 缓存、同样 3 线程时，两个模型是 **16.22 和 15.82 tok/s**，差 2.5%。Qwen4 每 token 走的 PCIe 流量只有 Qwen3.6 的 1/4.4，却还略慢——说明瓶颈不是拷贝，是每 token 320 次专家矩阵乘。完整对照见 `docs/Q36-VS-Q4.md`。
 
 预填充随提示词长度下降：92 和 159 来自不同长度的输入，不能直接对比；解码才是可比项。
 
@@ -311,6 +313,9 @@ MIX2 的 40.2 ms/token 大致拆成：
 docs/
   HARDWARE.md          机器完整配置，以及每个部件为什么重要
   RESULTS.md           全部实测矩阵
+  QWEN4-BASELINE.md    Qwen4 矩阵、视觉工作点与 indexer 补丁
+  MAIN-RESULTS.md      三项交付与对应数字，一页看完
+  Q36-VS-Q4.md         同一二进制下 Qwen3.6 与 Qwen4：解码、缓存计数、路由
   QUANT-RECIPE.md      MIX2 / MIX3 的生成方法，含两个坑
   Q4DENSE5-recipe.md   只压密集张量的做法，单独成篇
   BUILD.md             Windows + Polaris 上编译 llama.cpp Vulkan
@@ -321,13 +326,18 @@ scripts/
   dense-q6k.types.txt  生成 Q6_K 反例用的 --tensor-type-file
   start_qwen_mix.ps1   调优后的启动器
   serve-q4.ps1         Q4 启动器，三档（fast-decode / fast-prefill / lossless）
+  serve-qwen4.ps1      Qwen4 启动器
+  bench-qwen4.ps1      Qwen4 基准测试，文本与图像
   probe.ps1            单配置基准测试
   probe_trace.ps1      带缓存 trace 采集与缓存容量映射的基准测试
+  gguf_probe.py        读 GGUF 头：专家数、路由张量、各层类型
+  moe_trace_compare.py 从缓存 trace 算集中度与 LRU 命中率
 patches/
   0001-repack-q2K-enable-avx2.patch
 benchmarks/
   README.md            测量协议
   corpus/ppl_mix.txt   Q4 全部困惑度实验用的第二份语料
+  traces/*.mct         路由 trace，两模型各 200 token，缓存 4608
 ```
 
 ---

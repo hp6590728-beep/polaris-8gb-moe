@@ -4,6 +4,9 @@ All decode numbers are server-native timings from llama.cpp's `/completion` endp
 
 Unless stated otherwise: prompt is 5,283 Chinese tokens, context 8192, KV cache q4_0/q4_0, `-fa on`, 4 threads, MTP draft `n=2`.
 
+The draft head is part of every number below: without it the same build and cache
+gives 16.22 tok/s on the 900-token prompt used in `docs/Q36-VS-Q4.md`.
+
 ## Final round — same engine, same prompt, directly comparable
 
 Engine: self-compiled Vulkan backend at llama.cpp `bf062c6`.

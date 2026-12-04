@@ -4,7 +4,7 @@ One card, one engine, three deliverables, **no change to the shipped weights**:
 
 | # | what runs | decode | prefill | precision |
 |---|---|---|---|---|
-| 1 | Qwen3.6-35B-A3B **Q4_K_M**, text | 22.50 tok/s @8k | 92 tok/s | exactly as shipped |
+| 1 | Qwen3.6-35B-A3B **Q4_K_M**, text, MTP draft n=2 | 22.50 tok/s @8k | 92 tok/s | exactly as shipped |
 | 2 | Qwen4-35B-A3B **Q4_K_M**, text | 15.75-16.03 tok/s @4k, 15.54 @32k | 78.5 tok/s (900 tok, ub 128) / 156 tok/s (ub 1024, 32k) | PPL 4.4897 both with and without the patch |
 | 3 | Qwen4-35B-A3B **Q4_K_M + vision projector**, image in, text out | 14.5-14.6 tok/s | 314 image tokens in 16-21 s | same LM weights, BF16 projector |
 
@@ -18,6 +18,12 @@ tokenizer and a lightning indexer. Result 3 is result 2 plus the 903 MB
 `mmproj-Qwen4-35B-A3B-BF16.gguf` projector: **this is the only configuration in the
 repo that can read an image**, and it is counted as a separate deliverable because
 it costs speed (about 1.3 tok/s) and needs its own flags.
+
+The decode column mixes two things: row 1 runs Qwen3.6's MTP draft head, rows 2-3
+do not. Without any draft, on one binary, one prompt, one 4608 MiB cache and the
+same 3 threads, the two models are **16.22 and 15.82 tok/s** - 2.5% apart. The
+traffic difference is in the other direction: 120 vs 27.2 MiB of experts per token.
+`docs/Q36-VS-Q4.md` has that comparison and the counters behind it.
 
 ## What each one actually needs
 
@@ -81,10 +87,16 @@ the reasoning trace instead.
 - Prefill rate depends on prompt length: 92 tok/s (Qwen3.6) and 79/156 tok/s
   (Qwen4) are measured on different prompts and are not a like-for-like comparison.
   Decode is the comparable number.
-- The decode ceiling is bandwidth, not compute: a token moves ~425 MB of experts
-  over PCIe, which is 40-45 ms of the 63 ms budget. No flag removes that, and a
-  cross-layer prefetch cannot either, because layer i+1's expert selection is
-  computed from layer i's output. That analysis is in `docs/QWEN4-BASELINE.md`.
+- Decode is not bounded by PCIe traffic at the operating point: the engine's own
+  counters show 27.2 MiB of expert copies per token for Qwen4 (95.3% cache hit) and
+  120 MiB for Qwen3.6 (77.8%), while both run at ~16 tok/s. What is left is the 320
+  small expert matvecs per token. Do not quote a "bandwidth ceiling" for this card:
+  an earlier version of this page did, from an estimate that the counters refute.
+- MTP pays when the 991,898,624 B draft head fits in VRAM. Qwen4 at 32k with
+  everything else fixed goes 14.67 -> 21.13 tok/s by giving up 1 GiB of cache
+  (4096 -> 3072); at a 4096 MiB cache the head does not load at all. Qwen3.6's
+  22.50 tok/s already has this head on. The earlier "MTP does not pay on Qwen4"
+  entry does not reproduce at the same cache and ubatch and is withdrawn.
 - Everything here was measured on one card, one driver, one Windows install. The
   numbers are reproducible on this machine and on the same class of hardware; they
   are not a promise for RDNA or for 4 GB cards.

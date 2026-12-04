@@ -1,6 +1,27 @@
 # Changelog
 
-## 2026-12-04 (final) — the deliverables in one page
+## 2026-12-04 (correction) — engine counters, and two withdrawn conclusions
+
+- Added `docs/Q36-VS-Q4.md`: Qwen3.6 and Qwen4 on one binary, one prompt, one
+  cache, same threads and no draft head — 16.22 vs 15.82 tok/s. Also the like-for-like
+  MTP comparison and the routing traces.
+- **Withdrew "the decode ceiling is PCIe bandwidth".** Reading the engine's own
+  counters at the end of a 200-token run: Qwen4 hits 95.3% and uploads 27.2 MiB per
+  token, Qwen3.6 hits 77.8% and uploads 120 MiB — and they run at the same speed.
+  The 425 MB / 27% / 6.6 GB/s chain in `docs/QWEN4-BASELINE.md` was an estimate and
+  is gone, along with the "an overlap would be worth 25 tok/s" projection built on it.
+- **Withdrew "MTP does not pay on Qwen4".** The head needs 991,898,624 B of VRAM and
+  does not fit next to a 4096 MiB cache at 32k (Vulkan OOM); with 3072 MiB it takes
+  that run from 14.67 to 21.13 tok/s at acceptance 0.956. At 8k / cache 3584 it is
+  21.71 tok/s. The old 13.49 tok/s / 48.8% entry does not reproduce at the same
+  settings and is marked as such rather than explained.
+- Annotated the Qwen3.6 row in `docs/MAIN-RESULTS.md` and both READMEs as *with the
+  MTP draft head*, which is what the 22.50 tok/s includes.
+- Added `scripts/gguf_probe.py` (reads a GGUF header and lists router tensors) and
+  `scripts/moe_trace_compare.py` (concentration and LRU hit from a `MCT1` trace),
+  plus the two traces they were run on under `benchmarks/traces/`.
+
+## 2026-12-04 (earlier) — the deliverables in one page
 
 - Added `docs/MAIN-RESULTS.md`, linked from the top of both READMEs: the three
   results this repository stands behind, with the numbers side by side —
@@ -8,8 +29,8 @@
   (15.75-16.03 tok/s decode at 4k, 15.54 at 32k), and Qwen4 Q4_K_M with its
   `mmproj` projector (14.5-14.6 tok/s decode, images read correctly), all on the
   same RX 590 GME. It also states what the numbers are not: prefill rates come
-  from different prompt lengths, Qwen3.6 here has no vision projector, and the
-  decode ceiling is PCIe bandwidth, not a missing flag.
+  from different prompt lengths, Qwen3.6 here has no vision projector, and rows 1
+  and 2-3 are not one comparison (row 1 carries Qwen3.6's draft head).
 - Corrected the Qwen4 comparison table in both READMEs: the 92 tok/s prefill is a
   5,283-token measurement and 159 tok/s is a 900-token one, so they are now
   labelled as not comparable; the 32k decode row states the cache/ub it came from.
@@ -64,9 +85,9 @@
   4k / cache 4992 / ub 128 -> 15.75-16.03 decode, 78.5 prefill; 32k / 4096 / ub
   1024 -> 15.54 decode, 156 prefill.
 - Documented why the remaining overlap idea is not a patch: cross-layer prefetch is
-  impossible because layer i+1's expert selection comes from layer i's output, so
-  the copies (40-45 ms of a 63 ms token) cannot be hidden behind the compute
-  (about 20 ms) without speculative selection.
+  impossible because layer i+1's expert selection comes from layer i's output. The
+  quantitative half of that bullet (copies worth 40-45 ms of a 63 ms token) is
+  withdrawn - the counters measure 27 MiB per token, not 425 MB.
 
 ## 2026-12-04 — Qwen4 baseline, vision, and a Vulkan indexer patch
 

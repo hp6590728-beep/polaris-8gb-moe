@@ -10,3 +10,4 @@
 *.gguf binary
 *.png  binary
 *.jpg  binary
+*.mct  binary

@@ -83,3 +83,21 @@ llama-perplexity -m Qwen4-35B-A3B-Q4_K_M.gguf -f corpus/ppl_qwen4.txt `
 
 The raw output of both is committed as `perplexity/qwen4-q4km-patched.log` and
 `perplexity/qwen4-q4km-base.log`; compare the `Final estimate` lines.
+## Routing traces
+
+`LLAMA_MOE_CACHE_TRACE=<file>` makes the engine write every slot lookup as `MCT1`
+(one record per layer per decode step, followed by the selected expert ids).
+`traces/qwen36-900tok-4608.mct` and `traces/qwen4-900tok-4608.mct` are 200-token
+runs of the two models on the same 900-token prompt, cache 4608 MiB, ub 2048.
+`scripts/moe_trace_compare.py` prints the concentration curve and the hit rate of a
+plain global LRU at a given slot count:
+
+```powershell
+python scripts/moe_trace_compare.py benchmarks/traces/qwen36-900tok-4608.mct `
+    benchmarks/traces/qwen4-900tok-4608.mct 2730 1.77
+```
+
+The engine also counts hits, misses and uploaded bytes itself; the counters are
+printed at a clean shutdown and every 2,000 lookups when `EMBER_MOE_STATS_FILE` is
+set (a local build hook, not part of the patch series). The numbers quoted in
+`docs/Q36-VS-Q4.md` come from those counters.

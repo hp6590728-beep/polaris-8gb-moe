@@ -53,11 +53,16 @@ Qwen4-35B-A3B also runs here, at **15.5-16.0 tok/s decode** with the same untouc
 
 | | Qwen3.6 (the baseline above) | Qwen4 |
 |---|---|---|
-| decode, short context | 22.5 tok/s at 8k | 15.75-16.03 tok/s at 4k (cache 4992, ub 128) |
+| decode, short context | 22.5 tok/s at 8k (with the MTP draft head) | 15.75-16.03 tok/s at 4k (cache 4992, ub 128) |
 | decode, 32k context | not measured | 15.54 tok/s (cache 4096, ub 1024) |
 | prefill | 92 tok/s on a 5,283-token prompt | 159 tok/s on a 900-token prompt (4k ctx, ub 1024), 78.5 (ub 128) |
 | vision | separate `mmproj` file, not included here | works: 14.5-14.6 tok/s decode with the tower on the CPU, 47 tok/s image prefill with it on the GPU |
-| why the gap | 2.2 GB of experts stay resident | 40 layers x 8 of 256 experts, ~425 MB streamed per token |
+| expert upload per token | 120 MiB, 77.8% cache hit | 27.2 MiB, 95.3% cache hit |
+
+No draft head, one binary, one prompt, one 4608 MiB cache, same 3 threads: the two
+models are **16.22 and 15.82 tok/s**, 2.5% apart - while Qwen4 moves 4.4x less over
+PCIe. The per-token cost is the 320 expert matvecs, not the copies. Full comparison:
+`docs/Q36-VS-Q4.md`.
 
 Prefill depends on prompt length — 92 and 159 are measured on different inputs and are not a like-for-like comparison; decode is.
 
@@ -326,6 +331,7 @@ docs/
   RESULTS.md           full benchmark matrix, all configurations
   QWEN4-BASELINE.md    the Qwen4 matrix, vision work points, and the indexer patch
   MAIN-RESULTS.md      the three deliverables and their numbers on one page
+  Q36-VS-Q4.md         Qwen3.6 vs Qwen4 on one binary: decode, cache counters, routing
   QUANT-RECIPE.md      how to build MIX2 / MIX3, with the two pitfalls
   Q4DENSE5-recipe.md   the dense-only requant, written up on its own
   BUILD.md             compiling llama.cpp Vulkan on Windows + Polaris
@@ -340,6 +346,8 @@ scripts/
   bench-qwen4.ps1      Qwen4 benchmark harness, text and image
   probe.ps1            single-configuration benchmark harness
   probe_trace.ps1      the same, with cache-trace capture and cache-size mapping
+  gguf_probe.py        read a GGUF header: expert count, router tensors, layer types
+  moe_trace_compare.py concentration and LRU hit rate from a cache trace
 patches/
   0001-repack-q2K-enable-avx2.patch
   0002-vulkan-fp32-lightning-indexer.patch
@@ -349,6 +357,7 @@ benchmarks/
   corpus/eval_en.txt   the English half of the same protocol
   corpus/ppl_mix.txt   the second corpus used for all Q4 perplexity runs
   perplexity/*.log     raw llama-perplexity output for every build quoted here
+  traces/*.mct         routing traces, 200 tokens each, both models, cache 4608
 ```
 
 ---

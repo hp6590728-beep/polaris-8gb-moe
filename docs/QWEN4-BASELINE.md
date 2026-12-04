@@ -18,6 +18,12 @@ product, PCIe 3.0 x16. Host: 64 GB DDR4, 3 threads used for the model.
 | vision prefill (image tower on GPU) | 39-41 tok/s | **47.1 tok/s** |
 | perplexity, 8x512 tokens | 4.4897 ± 0.2090 | **4.4897 ± 0.2090** (identical) |
 
+The draft head works too. At 32k there is only room for one of the two: 4096 MiB of
+expert cache without a draft (15.54 tok/s) or 3072 MiB with the MTP head (21.13 tok/s,
+acceptance 0.956). The head needs 991,898,624 B of VRAM and does not fit next to a
+4096 MiB cache. Details and the like-for-like comparison with Qwen3.6:
+`docs/Q36-VS-Q4.md`.
+
 The gain comes from one engine change: the Vulkan lightning indexer used to require
 `shaderFloat16` and therefore ran on the CPU for Qwen4's 10 QSA layers. A second
 shader variant that accumulates in fp32 moves those 10 ops back onto the GPU
@@ -54,7 +60,6 @@ comparable.
 | 4864 | 3 | 512 | 13.50 | 74.0 |
 | 4864 | 3 | 256 | 13.63 | 73.4 |
 | 4864 | 2 | 512 | 13.29 | 75.2 |
-| 3584 | 4 | 512 + MTP n=2 | 13.49 (accept 48.8%) | 74.1 |
 | 4864 | 3 | 256, KV q8_0 | 13.31 | 75.2 |
 | 4864 | 3 | 256, `--moe-cache-cpu-share 0.1` | 12.48 | 80.1 |
 | no cache, `--n-cpu-moe 40` | 3 | 256 | 8.14 | 122.9 |
@@ -76,6 +81,10 @@ After the indexer patch:
 
 The bold row is a single run from the first sweep. A clean re-measure with `-lm none` lands at 15.75-16.03 for cache 4992 / ub 128 (TL;DR); treat the whole table as ~2% low.
 
+The draft head is a different table: 3584 / ub 512 / t3 + MTP n=2 gives 21.71 tok/s
+at acceptance 0.956. It does not sit in the table above because the head is
+991,898,624 B of VRAM taken away from the cache, so no row is held equal.
+
 Things that do not work (measured, do not retry):
 
 - Threads stop mattering once the indexer is on the GPU: 2/3/4 threads all land
@@ -85,9 +94,11 @@ Things that do not work (measured, do not retry):
   but decode collapses to ~10.2-10.9 tok/s. The expert cache overflows and every
   layer starts thrashing. This is a cliff, not a slope: pick a cache size one step
   below it.
-- MTP with the patched engine: 14.73 tok/s at cache 3584 (acceptance 48.8%), still
-  slower than plain decode. n=3 is worse (10.12 before the patch). The 991 MB draft
-  head costs more cache than the acceptance rate returns.
+- MTP: the head pays when there is VRAM for it. At 32k it does not fit next to a
+  4096 MiB cache (Vulkan OOM on a 991,898,624 B allocation); with the cache reduced
+  to 3072 MiB the same 32k run goes from 14.67 to 21.13 tok/s at acceptance 0.956.
+  At 8k, cache 3584 / ub 512 / t3 gives 21.71 tok/s. An earlier 13.49 tok/s entry
+  at acceptance 48.8% was measured under different conditions and is withdrawn.
 - KV q8_0 is slightly slower than q4_0; attention is not the bottleneck.
 - `--moe-cache-cpu-share` in any tested value is slower than keeping the cache on
   the GPU.
@@ -183,20 +194,24 @@ that fix at **15.54 tok/s decode and 156 tok/s prefill**; read the other three r
 
 ## Where the remaining time goes
 
-At 15.6 tok/s a token takes 64 ms. Per token, 8 of 256 experts are active in each
-of 40 layers, about 581 MB of expert weights; the 4864-4992 MiB cache holds ~27%
-of them, so ~425 MB is copied over PCIe per token. 425 MB / 64 ms is 6.6 GB/s,
-which is what this board delivers for host->device copies from mapped memory
-(`ggml_vk_buffer_write_2d_async` already takes the zero-copy path: the copy is a
-direct `vkCmdCopyBuffer` from the pinned host buffer, no staging memcpy).
+At 15.8 tok/s a token takes 63 ms. Per token, 8 of 256 experts are active in each
+of 40 layers, about 581 MB of expert weights. The engine's own counters, read from
+`llama_moe_cache:` at the end of a 200-token run (8k, cache 4608, ub 2048, t3),
+give **95.3% hit rate and 27.2 MiB uploaded per token**. A 4.7% miss rate over 581 MB
+predicts 26 MiB of expert data; the counter reads 27.2 MiB, the difference being the
+per-expert quantization scales. The cache absorbs nearly all of the read.
 
-Two experiments bound how much is left:
+The same run on Qwen3.6, same binary and settings, hits 77.8% and uploads 120 MiB
+per token, and decodes at 16.22 tok/s. Qwen4 moves 4.4x fewer bytes over PCIe and
+is 2.5% slower. **The copies are not what sets the token time at this operating
+point**; what is left is the 320 expert matvecs and the dispatch around them.
+`docs/Q36-VS-Q4.md` has the full comparison.
+
+Two experiments bound the copy path:
 
 - Removing the full pipeline barrier that precedes every copy (960 copies per
   token) changes decode from 15.60 to 15.78 tok/s (+1.2%). Barrier overhead is not
   the problem, and the barrier is required for correctness, so it stays.
-- Forcing the non-pinned path makes every copy fall back to staging plus a full
-  `ggml_vk_synchronize`, which is much worse.
 - Forcing the non-pinned path makes every copy fall back to staging plus a full
   `ggml_vk_synchronize`, which is much worse.
 
@@ -213,8 +228,9 @@ prompt:
 | `-lm none` | 78.1 - 78.8 tok/s | 15.8 - 16.0 tok/s |
 | `-lm auto` (mmap) | 33.0 tok/s | 15.04 tok/s |
 
-Decode barely notices because a token only touches ~425 MB and the OS keeps that
-much resident; prefill touches nearly every expert and pays full disk bandwidth.
+Decode barely notices because a token only reads 27 MiB out of the cache and the OS
+keeps the 18 GB of experts resident; prefill touches nearly every expert and pays
+full disk bandwidth.
 Both `bench-qwen4.ps1` and `serve-qwen4.ps1` pass `-lm none`. A run that omits it
 is not comparable to the table above - this is exactly where an earlier round of
 hand-run numbers (10-11 tok/s decode, 33 tok/s prefill) came from.
@@ -225,29 +241,29 @@ runs, CPU peaked at 83 C with the clock pinned at 4291 MHz. The card is not hot,
 it is waiting on memory.
 
 So the decode ceiling on this card, at Q4_K_M precision and 8 GB of VRAM, is
-around 15.5-16 tok/s: the bytes that must move per token are fixed by the cache
-hit rate, and the cache size is fixed by VRAM. A cross-layer prefetch would not
-help even in principle - layer i+1's expert selection is computed from layer i's
-output, so there is nothing to prefetch ahead of the router. The only overlap left
-is speculative (reuse the previous token's expert set for the next one into a
-second slot bank), which halves the usable cache and is not implemented here.
+around 15.5-16 tok/s, and the counters say the bytes are not the reason: 27 MiB
+per token is a small fraction of a 63 ms token. What is left is the 320 small
+expert matvecs per token and the dispatch around them. A cross-layer prefetch
+would not help even in principle - layer i+1's expert selection is
+computed from layer i's output, so there is nothing to prefetch ahead of the
+router. The only overlap left is speculative (reuse the previous token's expert
+set for the next one into a second slot bank), which halves the usable cache and
+is not implemented here.
 
-### What an overlap would be worth, and why it is not a patch
+The draft head is the one lever that does pay, because it batches three tokens
+into one pass over the same experts: 32k goes from 14.67 to 21.13 tok/s at
+cache 3072. See `docs/Q36-VS-Q4.md`.
 
-A token costs ~63 ms. At the measured 6.7 GB/s the ~425 MB of expert copies account
-for roughly 40-45 ms of that, leaving ~20 ms of actual compute - which is also why
-the GPU sits at 30-70% load with the clock between 600 and 1420 MHz. If those
-copies ran under the compute instead of in front of it, the same token would take
-~40 ms, or ~25 tok/s. That is the whole remaining upside, and it needs the copy for
-layer i+1 to be enqueued *before* layer i's matmuls.
+### Why the overlap idea is not a patch
 
 The router blocks the simple version: `build_lookup` is handed the current layer's
 `selected_experts`, which come from that layer's own hidden state, so at the time
 layer i is computing there is no valid selection for layer i+1. Making it work
 means speculating the next token's expert set (token-to-token overlap is high but
 not free), adding a scratch VRAM buffer plus a VRAM-to-VRAM promotion step, and
-paying for the wrong guesses. That trades ~1.7 GB of the expert cache for latency
-hiding, so it is a research project, not a flag.
+paying for the wrong guesses. That trades part of the expert cache for latency
+hiding, so it is a research project, not a flag - and with 27 MiB per token of
+actual traffic, there is little left for it to hide.
 
 ## Reproduction
 
@@ -256,6 +272,7 @@ Recommended operating points:
 | use | command |
 |---|---|
 | everyday chat, 32k context | `serve-qwen4.ps1` (32k, cache 4096, ub 1024, t3): 15.54 decode / 156 prefill |
+| 32k with the draft head | `serve-qwen4.ps1 -Cache 3072 -MTP 2`: 21.13 decode, acceptance 0.956 |
 | decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.75-16.03 decode / 78.5 prefill |
 | vision | add `-Mmproj mmproj-*.gguf -MmprojOnCpu`: 14.5-14.6 decode, 19.5 image prefill |
 
