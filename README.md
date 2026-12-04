@@ -1,8 +1,10 @@
-# polaris-8gb-moe
+# Ember
 
-**Running a 35B-parameter MoE language model at 24.3 tok/s on a 2018 AMD Polaris GPU — 22.5 tok/s of it with the original weights untouched.**
+**Reigniting old hardware — a 35B-parameter MoE language model at 24.3 tok/s on a 2018 AMD Polaris GPU, 22.5 tok/s of it with the original weights untouched.**
 
-A complete, reproducible record of squeezing Qwen3.6-35B-A3B onto an RX 590 GME (8 GB, 256 GB/s) using a self-compiled Vulkan backend, expert-level CPU offload, speculative decoding, and **custom mixed-precision quantization**.
+> Renamed from `polaris-8gb-moe` in December 2026. The repository URL is unchanged — `https://github.com/hp6590728-beep/polaris-8gb-moe` — so existing links and search results keep working. Below, "Polaris" always means the AMD GPU generation (GCN 4th gen), never the project.
+
+Ember is a complete, reproducible record of squeezing Qwen3.6-35B-A3B onto an RX 590 GME (8 GB, 256 GB/s) using a self-compiled Vulkan backend, expert-level CPU offload, speculative decoding, and **custom mixed-precision quantization**.
 
 If you own an RX 470 / 480 / 570 / 580 / 590, this is for you. Those cards were dropped from ROCm in v5.x and are ignored by every mainstream inference guide. They still work — they just need to be configured differently from an RTX card.
 
@@ -57,7 +59,7 @@ Polaris (GCN 4th gen) has no ROCm support and no INT8 dot-product instructions. 
 | **RX 590 GME 8 GB (this repo)** | **Q4_K_M + 4096 MB expert cache + MTP** | **22.5 tok/s** |
 > Third-party rows come from community benchmark submissions collected by [ToshLLM](https://toshllm.com/es/benchmarks/model/qwen3-coder-30b-a3b) and [RunLLMLocal](https://runllmlocal.com/model/qwen3-30b-a3b/). They ran Qwen3-Coder-30B-A3B (128 experts) with different prompts and engines, so they indicate order of magnitude, not a controlled comparison. Only the RX 590 row is measured here.
 
-The 7800 XT has 2.25× the memory bandwidth of the RX 590 and is still slower, because it offloads whole transformer layers instead of individual experts. That is the entire point of this repository: **on a small-VRAM card, how you split the model matters more than how fast the card is.**
+The 7800 XT has 2.25× the memory bandwidth of the RX 590 and is still slower, because it offloads whole transformer layers instead of individual experts. That is the entire point of Ember: **on a small-VRAM card, how you split the model matters more than how fast the card is.**
 
 ---
 
@@ -319,7 +321,7 @@ benchmarks/
 
 ## Next: Qwen4
 
-Qwen3.6-35B-A3B is the model this repo was built around. The next target is Qwen4's MoE variant, and the plan is to start from the measurement protocol rather than from flags.
+Qwen3.6-35B-A3B is the model Ember was built around. The next target is Qwen4's MoE variant, and the plan is to start from the measurement protocol rather than from flags.
 
 What carries over unchanged:
 

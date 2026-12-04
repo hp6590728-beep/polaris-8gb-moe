@@ -1,8 +1,10 @@
-# polaris-8gb-moe
+# Ember
 
-**在 2018 年的 AMD Polaris 显卡上，用 24.3 tok/s 跑 35B 参数的 MoE 大模型——其中 22.5 tok/s 保持原版权重不变。**
+**Ember（余烬）——让老旧硬件重新焕发计算潜力。在 2018 年的 AMD Polaris 显卡上，用 24.3 tok/s 跑 35B 参数的 MoE 大模型，其中 22.5 tok/s 保持原版权重不变。**
 
-这里记录了把 Qwen3.6-35B-A3B 塞进 RX 590 GME（8 GB 显存，256 GB/s）的完整过程：自编译 Vulkan 后端、专家级 CPU 卸载、投机解码，以及**自建混合精度量化**。
+> 2026 年 12 月由 `polaris-8gb-moe` 更名而来。仓库地址保持不变——`https://github.com/hp6590728-beep/polaris-8gb-moe`——以免打断已有链接和搜索索引。下文出现的 "Polaris" 一律指 AMD 那代 GPU（GCN 第四代），不是项目名。
+
+Ember 记录了把 Qwen3.6-35B-A3B 塞进 RX 590 GME（8 GB 显存，256 GB/s）的完整过程：自编译 Vulkan 后端、专家级 CPU 卸载、投机解码，以及**自建混合精度量化**。
 
 如果你手里是 RX 470 / 480 / 570 / 580 / 590，这份记录是给你的。这些卡在 ROCm v5.x 被彻底移除，几乎所有教程都不再管它们——但它们还能用，只是配置方式和 N 卡完全不同。
 
@@ -45,7 +47,7 @@ Windows 默认禁止运行未签名脚本，报 `cannot be loaded because runnin
 
 ---
 
-## 为什么要有这个仓库
+## 为什么要有 Ember
 
 Polaris（GCN 第四代）没有 ROCm 支持，也没有 INT8 点积指令。现有教程基本只有两种结论：要么显存装得下整个模型，要么放弃。
 
@@ -57,7 +59,7 @@ Polaris（GCN 第四代）没有 ROCm 支持，也没有 INT8 点积指令。现
 | **RX 590 GME 8 GB（本仓库）** | **Q4_K_M + 4096 MB 专家缓存 + MTP** | **22.5 tok/s** |
 > 第三方数据来自 [ToshLLM](https://toshllm.com/es/benchmarks/model/qwen3-coder-30b-a3b) 和 [RunLLMLocal](https://runllmlocal.com/model/qwen3-30b-a3b/) 的社区提交，跑的是 Qwen3-Coder-30B-A3B（128 专家），提示与引擎都不同，只能作量级参考，不是受控对比。只有 RX 590 那一行是本机实测。
 
-RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——因为它卸载的是整个 transformer 层，而我们卸载的是单个专家。这是本仓库唯一的主题：**在小显存卡上，怎么切模型比卡有多快更重要。**
+RX 7800 XT 的显存带宽是 RX 590 的 2.25 倍，速度却只有一半——因为它卸载的是整个 transformer 层，而我们卸载的是单个专家。这是 Ember 唯一的主题：**在小显存卡上，怎么切模型比卡有多快更重要。**
 
 ---
 
@@ -306,7 +308,7 @@ benchmarks/
 
 ## 下一步：Qwen4
 
-Qwen3.6-35B-A3B 是这个仓库的起点。下一个目标是 Qwen4 的 MoE 版本，做法是从测量协议开始，而不是从参数开始。
+Qwen3.6-35B-A3B 是 Ember 的起点。下一个目标是 Qwen4 的 MoE 版本，做法是从测量协议开始，而不是从参数开始。
 
 原样带过去的三条：
 
