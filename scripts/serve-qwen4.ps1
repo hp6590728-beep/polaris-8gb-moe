@@ -19,28 +19,36 @@
     almost free compared with Qwen3.6: q8_0 costs ~2 MiB per 1K tokens here.
 
 .PARAMETER Cache
-    Expert cache in MiB (--moe-cache-mib). The budget is ~8 GB minus ~2.5 GB of
-    dense weights minus KV/state, so 4096-4608 is the plausible range; sweep it.
+    Expert cache in MiB (--moe-cache-mib). The card is full at ~7.3 GB, so the
+    ceiling depends on the context: 4992 at 4k, 4928 at 8k, 4864 at 16k, 4768 at
+    32k. One step above the ceiling does not fail to load - it collapses to
+    ~10 tok/s, so keep a little margin.
 
 .PARAMETER MTP
     Draft tokens per step. 0 disables the head (`-md` is then not passed).
+    Measured acceptance on Qwen4 is only ~49%, which does not pay for the
+    991 MB the head takes away from the expert cache; leave it at 0.
 
 .EXAMPLE
-    .\serve-qwen4.ps1 -Cache 4608 -UBatch 256 -MTP 2
+    .\serve-qwen4.ps1                       # 32k context, cache 4768, ~15.4 tok/s
+.EXAMPLE
+    .\serve-qwen4.ps1 -Context 4096 -Cache 4992 -UBatch 128   # ~15.5 tok/s
 #>
 [CmdletBinding()]
 param(
-    [int]$Context = 8192,
+    [int]$Context = 32768,
     [int]$Port = 8080,
-    [int]$Threads = 4,
-    [int]$Cache = 4096,
-    [int]$UBatch = 512,
+    [int]$Threads = 3,
+    [int]$Cache = 4768,
+    [int]$UBatch = 128,
     [int]$Batch = 2048,
-    [int]$MTP = 2,
+    [int]$MTP = 0,
     [ValidateSet('q4_0', 'q8_0', 'f16')][string]$KVType = 'q4_0',
     [string]$Model = 'C:\Users\123\Desktop\models\qwen4\Qwen4-35B-A3B-Q4_K_M.gguf',
     [string]$Draft = 'C:\Users\123\Desktop\models\qwen4\mtp-Qwen4-35B-A3B-Q4_K_M.gguf',
-    [string]$Exe = 'C:\dev\build-vk\bin\llama-server.exe',
+    [string]$Mmproj,
+    [switch]$MmprojOnCpu,
+    [string]$Exe = 'C:\dev\build-vk-master\bin\llama-server.exe',
     [string[]]$ExtraArgs = @()
 )
 
@@ -71,6 +79,11 @@ $args = @(
 )
 if ($MTP -gt 0) {
     $args += @('-md', $Draft, '--spec-type', 'draft-mtp', '--spec-draft-n-max', "$MTP", '--spec-draft-ngl', 'all')
+}
+if ($Mmproj) {
+    $args += @('--mmproj', $Mmproj)
+    # the projector is 903 MB; keeping it on the CPU leaves the cache at ~4864
+    if ($MmprojOnCpu) { $args += '--no-mmproj-offload' }
 }
 $args += $ExtraArgs
 

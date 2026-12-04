@@ -1,0 +1,195 @@
+# Qwen4-35B-A3B on 8 GB Polaris: baseline, vision, and the engine patch
+
+This is the Qwen4 companion to `docs/RESULTS.md` (which covers Qwen3.6). All numbers
+below were measured on the same machine, with the same prompt and the same server
+build, and are reported as the server's own `timings` values.
+
+Hardware: RX 590 GME 8 GB (Polaris 30, GCN4). No shaderFloat16, no integer dot
+product, PCIe 3.0 x16. Host: 64 GB DDR4, 3 threads used for the model.
+
+## TL;DR
+
+| what | before | after |
+|---|---|---|
+| text decode, 4k ctx | 10.38 tok/s | **15.5 tok/s** (15.4-15.6 across repeats; cache 4992, ub 128, t3) |
+| text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.40 tok/s** (cache 4768, ub 128, t3) |
+| prefill, 900-token prompt | 72.66 tok/s | **130.9 tok/s** |
+| vision decode (image in context) | 11.72 tok/s | **14.64 tok/s** (vision tower on CPU) |
+| vision prefill (image tower on GPU) | 39-41 tok/s | **47.1 tok/s** |
+| perplexity, 8x512 tokens | 4.4897 ± 0.2090 | **4.4897 ± 0.2090** (identical) |
+
+The gain comes from one engine change: the Vulkan lightning indexer used to require
+`shaderFloat16` and therefore ran on the CPU for Qwen4's 10 QSA layers. A second
+shader variant that accumulates in fp32 moves those 10 ops back onto the GPU
+(`patches/0002-vulkan-fp32-lightning-indexer.patch`).
+
+## Model files
+
+| file | size | note |
+|---|---|---|
+| `Qwen4-35B-A3B-Q4_K_M.gguf` | 33.53 GB | arch `qwen4exp`, 40 layers, 882 tensors |
+| `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` | 1.20 GB | MTP head, only useful as a draft model |
+| `mmproj-Qwen4-35B-A3B-BF16.gguf` | 902,822,368 B | vision tower, `clip` + `qwen3vl_merger` |
+
+Placement at the operating point: 2028 MiB of dense weights + 4864 MiB of expert
+cache on the GPU, 18.6 GB of experts in `Vulkan_Host` (host RAM), 14.1 GB of PLE
+(`per_layer_token_embd`, Q5_0) pinned on the CPU, KV only 22.5 MiB at 4k (q4_0).
+
+## Text decode matrix
+
+200 generated tokens, fixed Chinese prompt, `temp 0`, `seed 42`, `-fa on`, KV q4_0,
+`-cmoe`, PLE pinned to CPU. Only the rows with the same cache/ub/threads are
+comparable.
+
+| cache MiB | threads | ub | decode tok/s | ms/tok |
+|---|---|---|---|---|
+| 2048 | 8 | 512 | 10.38 | 96.4 |
+| 3072 | 8 | 512 | 11.11 | 90.0 |
+| 4096 | 8 | 512 | 11.54 | 86.6 |
+| 4608 | 8 | 512 | 11.51 | 86.9 |
+| 4864 | 8 | 512 | 11.70 | 85.4 |
+| 4864 | 8 | 512 (repeat) | 12.08 | 82.8 |
+| 4864 | 6 | 512 | 12.37 | 80.9 |
+| 4864 | 4 | 512 | 13.38 | 74.7 |
+| 4864 | 3 | 512 | 13.50 | 74.0 |
+| 4864 | 3 | 256 | 13.63 | 73.4 |
+| 4864 | 2 | 512 | 13.29 | 75.2 |
+| 3584 | 4 | 512 + MTP n=2 | 13.49 (accept 48.8%) | 74.1 |
+| 4864 | 3 | 256, KV q8_0 | 13.31 | 75.2 |
+| 4864 | 3 | 256, `--moe-cache-cpu-share 0.1` | 12.48 | 80.1 |
+| no cache, `--n-cpu-moe 40` | 3 | 256 | 8.14 | 122.9 |
+
+After the indexer patch:
+
+| cache MiB | ctx | threads | ub | decode tok/s |
+|---|---|---|---|---|
+| 4864 | 4096 | 3 | 256 | 15.38 |
+| 4992 | 4096 | 4 | 128 | 15.43 |
+| **4992** | **4096** | **3** | **128** | **15.49-15.60** |
+| 4992 | 4096 | 2 | 128 | 15.46 |
+| 4992 | 4096 | 3 | 192 | 15.38 |
+| 4928 | 8192 | 3 | 128 | 15.43 |
+| 4864 | 16384 | 3 | 128 | 15.27 |
+| 4768 | 32768 | 3 | 128 | 15.40 |
+| 4704 | 32768 | 3 | 128 | 15.54 |
+| 4608 | 32768 | 3 | 128 | 15.27 |
+
+Things that do not work (measured, do not retry):
+
+- Threads stop mattering once the indexer is on the GPU: 2/3/4 threads all land
+  within 1% of each other (15.46 / 15.49-15.60 / 15.43). Before the patch, 8
+  threads cost 12% because the CPU-side indexer competed with the copy thread.
+- cache 5056 at 4k, 4992 at 8k, 4992 at 16k, 4864 at 32k: the server still starts,
+  but decode collapses to ~10.2-10.9 tok/s. The expert cache overflows and every
+  layer starts thrashing. This is a cliff, not a slope: pick a cache size one step
+  below it.
+- MTP with the patched engine: 14.73 tok/s at cache 3584 (acceptance 48.8%), still
+  slower than plain decode. n=3 is worse (10.12 before the patch). The 991 MB draft
+  head costs more cache than the acceptance rate returns.
+- KV q8_0 is slightly slower than q4_0; attention is not the bottleneck.
+- `--moe-cache-cpu-share` in any tested value is slower than keeping the cache on
+  the GPU.
+
+## VRAM envelope
+
+The cache ceiling is set by everything else that lives on the card (dense weights,
+KV, compute buffers, and - for vision - the 903 MB projector):
+
+| context | max cache without the cliff | decode tok/s |
+|---|---|---|
+| 4096 | 4992 | 15.60 |
+| 8192 | 4928 | 15.43 |
+| 16384 | 4864 | 15.27 |
+| 32768 | 4768 | 15.40 |
+
+Roughly 64 MiB of cache is lost per doubling of context (KV q4_0), which matches
+the measured 32 MiB-per-8k KV growth plus a little compute-buffer growth.
+
+## The engine patch
+
+`GGML_OP_LIGHTNING_INDEXER` is called once per QSA layer (layers 0-9 of 40). In
+`ggml-vulkan.cpp` the op is rejected unless `device->fp16` is true, because
+`lightning_indexer.comp` stages its K/Q tiles as `f16vec4` and dots them in f16.
+Polaris reports `shaderFloat16 = false`, so all 10 indexers were executed on the
+CPU, adding 10 graph splits per token, each with a queue drain and a round trip of
+q and the score vector.
+
+The patch adds `lightning_indexer_fp32.comp`: identical math and memory layout,
+but the shared tiles and the dot product are fp32, and the f16 mask is read as
+`uint16_t` and converted with `unpackHalf2x16` (16-bit storage is supported on
+GCN4 even though 16-bit arithmetic is not). Devices with `shaderFloat16` keep
+using the original pipeline.
+
+Effect, cache 4864 / ub 256 / t3:
+
+- tg graph splits: 62 -> 42
+- decode: 13.63 -> 15.38 tok/s
+- 900-token prefill at ub 512: 72.66 -> 130.9 tok/s
+
+Accuracy: `llama-perplexity` over the same 8x512-token corpus (README + RESULTS +
+CHANGELOG) gives 4.4897 +/- 0.20896 both with the patch and with a build of the
+same source where the op still falls back to the CPU. The patched shader computes
+the same fp32 values in a different summation order; the estimate is unchanged to
+four decimals and the greedy 200-token answer is byte-identical to the CPU path.
+
+## Vision
+
+The projector is 903 MB, so it either takes VRAM away from the expert cache or
+runs on the CPU. Both work; which one is better depends on how long the answer is.
+
+| configuration | image prefill | decode | note |
+|---|---|---|---|
+| tower on GPU, cache 1024 | 314 tok / 6.67 s = 47.1 tok/s | 10.72 tok/s | fastest first token |
+| tower on CPU, cache 4864, t8 | 314 tok / 16.1 s = 19.5 tok/s | 14.62 tok/s | +9.4 s per image |
+| tower on CPU, cache 4864, t3 | 314 tok / 20.8 s = 15.1 tok/s | 14.64 tok/s | best decode |
+| tower on CPU, cache 4864, t6 | 314 tok / 16.1 s = 19.4 tok/s | 14.13 tok/s | between the two |
+
+Break-even: the CPU tower costs ~9.4 s per image and buys ~4 tok/s of decode, so
+it pays off once the answer is longer than roughly 2400 tokens. Short image Q&A is
+faster with the tower on the GPU; long image-grounded answers are faster with the
+tower on the CPU.
+
+Correctness was checked with a 512x512 white image containing the black digits
+"7391": the model answers `7391`. Thinking must be disabled explicitly
+(`chat_template_kwargs: {"enable_thinking": false}`), otherwise the whole token
+budget is spent in `reasoning_content`.
+
+## Where the remaining time goes
+
+At 15.6 tok/s a token takes 64 ms. Per token, 8 of 256 experts are active in each
+of 40 layers, about 581 MB of expert weights; the 4864-4992 MiB cache holds ~27%
+of them, so ~425 MB is copied over PCIe per token. 425 MB / 64 ms is 6.6 GB/s,
+which is what this board delivers for host->device copies from mapped memory
+(`ggml_vk_buffer_write_2d_async` already takes the zero-copy path: the copy is a
+direct `vkCmdCopyBuffer` from the pinned host buffer, no staging memcpy).
+
+Two experiments bound how much is left:
+
+- Removing the full pipeline barrier that precedes every copy (960 copies per
+  token) changes decode from 15.60 to 15.78 tok/s (+1.2%). Barrier overhead is not
+  the problem, and the barrier is required for correctness, so it stays.
+- Forcing the non-pinned path makes every copy fall back to staging plus a full
+  `ggml_vk_synchronize`, which is much worse.
+
+So the decode ceiling on this card, at Q4_K_M precision and 8 GB of VRAM, is
+around 15.5-16 tok/s: the bytes that must move per token are fixed by the cache
+hit rate, and the cache size is fixed by VRAM. Going faster would require either
+more VRAM, a lower-bit expert format (which changes the weights), or a pipelined
+double-buffered expert prefetch that overlaps layer i+1's copies with layer i's
+compute - a much larger change than this patch.
+
+## Reproduction
+
+```
+# text, 4k context
+scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Cache 4992 -UBatch 128 -Threads 3 -Predict 200 -Tag q4
+
+# text, 32k context
+scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Context 32768 -Cache 4768 -UBatch 128 -Threads 3 -Tag q4-32k
+
+# vision, tower on CPU
+scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Mmproj mmproj-Qwen4-35B-A3B-BF16.gguf -Image test.png -Cache 4864 -Threads 3 -ExtraArgs '--no-mmproj-offload' -Tag q4-vis
+```
+
+`GGML_VK_ALLOW_GRAPHICS_QUEUE=1` is set by the script; it was worth a few percent
+on this driver and is harmless elsewhere.

@@ -45,6 +45,28 @@ python .\scripts\requant_dense.py Qwen3.6-35B-A3B-Q4_K_M.gguf Qwen3.6-35B-A3B-Q4
 
 Windows 默认禁止运行未签名脚本，报 `cannot be loaded because running scripts is disabled` 时，先 `Unblock-File .\scripts\*.ps1`，或者用 `powershell -ExecutionPolicy Bypass -File .\scripts\serve-q4.ps1 -Profile lossless` 调用。
 
+## Qwen4：单 token 更慢，但它能看图
+
+Qwen4-35B-A3B 在这张卡上也能跑，同样是未改动的 Q4_K_M 权重，**解码 15.5 tok/s**，而且视觉塔能用。
+
+| | Qwen3.6（上文基准） | Qwen4 |
+|---|---|---|
+| 解码，4k 上下文 | 22.5 tok/s | 15.5 tok/s |
+| 解码，32k 上下文 | ~21 tok/s | 15.4 tok/s |
+| 预填充，900 token | 92 tok/s | 131 tok/s |
+| 视觉 | 需要单独的 `mmproj` 文件，本仓库未附 | 可用：视觉塔放 CPU 时解码 14.6 tok/s；放 GPU 时图像预填充 47 tok/s |
+| 差距原因 | 2.2 GB 专家常驻显存 | 40 层 × 每层 256 选 8 个专家，每 token 约 425 MB 走 PCIe |
+
+Qwen4 比 Qwen3.6 多两个前提：一是必须用 llama.cpp master 编译（`qwen4` 预分词器老版本没有）；二是没有 `shaderFloat16` 的卡（所有 Polaris）必须打 `patches/0002-vulkan-fp32-lightning-indexer.patch`——它把 lightning indexer 挪回 GPU。不打这个补丁，40 层里有 10 层每 token 都在 CPU 上算，解码只有 13.6 tok/s。
+
+```powershell
+.\scripts\serve-qwen4.ps1                                # 32k 上下文，缓存 4768，约 15.4 tok/s
+.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992      # 约 15.5 tok/s
+.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # 视觉，解码 14.6 tok/s
+```
+
+完整矩阵、显存边界、视觉两种工作点和困惑度校验：[docs/QWEN4-BASELINE.md](docs/QWEN4-BASELINE.md)。
+
 ---
 
 ## 为什么要有 Ember

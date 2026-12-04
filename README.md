@@ -45,6 +45,28 @@ Tiers 1 and 2 both run through `serve-q4.ps1`, whose profiles are `lossless` (40
 
 If Windows refuses to run the scripts (`... cannot be loaded because running scripts is disabled`), either unblock once with `Unblock-File .\scripts\*.ps1` or invoke them as `powershell -ExecutionPolicy Bypass -File .\scripts\serve-q4.ps1 -Profile lossless`.
 
+## Qwen4: slower per token, but it sees
+
+Qwen4-35B-A3B also runs here, at **15.5 tok/s decode** with the same untouched Q4_K_M weights, and it keeps its vision tower.
+
+| | Qwen3.6 (the baseline above) | Qwen4 |
+|---|---|---|
+| decode, 4k context | 22.5 tok/s | 15.5 tok/s |
+| decode, 32k context | ~21 tok/s | 15.4 tok/s |
+| prefill, 900-token prompt | 92 tok/s | 131 tok/s |
+| vision | separate `mmproj` file, not included here | works: 14.6 tok/s decode with the tower on the CPU, 47 tok/s image prefill with it on the GPU |
+| why the gap | 2.2 GB of experts stay resident | 40 layers x 8 of 256 experts, ~425 MB streamed per token |
+
+Qwen4 needs two things Qwen3.6 does not: a build of llama.cpp master (the `qwen4` pre-tokenizer is not in older releases), and — on cards without `shaderFloat16`, which is every Polaris — `patches/0002-vulkan-fp32-lightning-indexer.patch`. That patch moves the lightning indexer back onto the GPU; without it 10 of the 40 layers run it on the CPU and decode drops to 13.6 tok/s.
+
+```powershell
+.\scripts\serve-qwen4.ps1                                # 32k context, cache 4768, ~15.4 tok/s
+.\scripts\serve-qwen4.ps1 -Context 4096 -Cache 4992      # ~15.5 tok/s
+.\scripts\serve-qwen4.ps1 -Mmproj mmproj-*.gguf -MmprojOnCpu   # vision, 14.6 tok/s decode
+```
+
+Full matrix, VRAM envelope, vision trade-offs and the perplexity check: [docs/QWEN4-BASELINE.md](docs/QWEN4-BASELINE.md).
+
 ---
 
 ## Why this exists
