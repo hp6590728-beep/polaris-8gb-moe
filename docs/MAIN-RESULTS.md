@@ -6,7 +6,7 @@ One card, one engine, three deliverables, **no change to the shipped weights**:
 |---|---|---|---|---|
 | 1 | Qwen3.6-35B-A3B **Q4_K_M**, text | 22.50 tok/s @8k | 92 tok/s | exactly as shipped |
 | 2 | Qwen4-35B-A3B **Q4_K_M**, text | 15.75-16.03 tok/s @4k, 15.54 @32k | 78.5 tok/s (900 tok, ub 128) / 156 tok/s (ub 1024, 32k) | PPL 4.4897 both with and without the patch |
-| 3 | Qwen4-35B-A3B **Q4_K_M + vision projector**, image in, text out | 14.5-14.6 tok/s | 314 image tokens in 16-22 s | same LM weights, BF16 projector |
+| 3 | Qwen4-35B-A3B **Q4_K_M + vision projector**, image in, text out | 14.5-14.6 tok/s | 314 image tokens in 16-21 s | same LM weights, BF16 projector |
 
 Hardware for every number: **Radeon RX 590 GME, 8 GB, Polaris (gfx803), Vulkan backend**,
 Xeon E-2174G, 64 GB RAM, Windows. KV `q4_0`, `-fa on`, `temp 0`, `-lm none`. Qwen3.6 was
@@ -46,7 +46,7 @@ on the same 8x512-token corpus gives **4.4897 +/- 0.20896** with the patch and
 **4.4897 +/- 0.20896** on a build of the same source where the indexer still falls
 back to the CPU. At the recommended 32k / 4096 / ub 1024 point the same corpus gives
 4.4853 +/- 0.20806, a 0.1% shift caused by the larger prefill batch, not the patch.
-Greedy 200-token output is byte-identical between the two builds.
+Both perplexity runs are committed under `benchmarks/perplexity/`.
 
 Qwen3.6 numbers are untouched weights throughout; the 24.29 tok/s "Q4DENSE5" build
 in RESULTS.md is a separate, optional requantization and is labelled as such.

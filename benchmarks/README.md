@@ -64,3 +64,22 @@ llama-perplexity -m <model>.gguf -f benchmarks/corpus/eval_zh.txt -c 512 --chunk
 ```
 
 Use the same file and the same context size for every build you compare. Perplexity is deterministic for a fixed file and model, so a single run is enough; the ± figure printed by the tool is a per-chunk standard error, not run-to-run noise.
+
+| corpus | size | used for |
+|---|---|---|
+| `corpus/eval_zh.txt` | 2,038 chars | the Qwen3.6 baselines and the dense-requant comparison (`-c 512 --chunks 2`) |
+| `corpus/eval_en.txt` | 3,306 chars | the English counterpart of the same protocol; use it to check that a result is not Chinese-specific |
+| `corpus/ppl_mix.txt` | 1,835 tokens | the Q4 / Q4DENSE5 comparison quoted in `docs/RESULTS.md` |
+| `corpus/ppl_qwen4.txt` | 78,236 chars | README + RESULTS + CHANGELOG concatenated, `-c 512 --chunks 8`, for Qwen4 |
+
+The Qwen4 perplexity runs are the only ones that need the engine patch applied and
+the engine patch absent at the same time, so they are run twice from two builds:
+
+```powershell
+llama-perplexity -m Qwen4-35B-A3B-Q4_K_M.gguf -f corpus/ppl_qwen4.txt `
+    -c 512 -b 512 -ub 128 --chunks 8 -t 3 -ngl 99 -fa on -ctk q4_0 -ctv q4_0 `
+    -cmoe --moe-cache-mib 4608
+```
+
+The raw output of both is committed as `perplexity/qwen4-q4km-patched.log` and
+`perplexity/qwen4-q4km-base.log`; compare the `Final estimate` lines.

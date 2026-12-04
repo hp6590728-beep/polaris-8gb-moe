@@ -13,7 +13,7 @@ product, PCIe 3.0 x16. Host: 64 GB DDR4, 3 threads used for the model.
 |---|---|---|
 | text decode, 4k ctx | 10.38 tok/s | **15.5-16.0 tok/s** (cache 4992, ub 128, t3; 15.49-15.60 in the first sweep, 15.75-16.03 after the `-lm none` re-measure) |
 | text decode, 32k ctx | 11.27 tok/s (cache 4864, ub 512, t8) | **15.4-15.5 tok/s** (15.40 at cache 4768, ub 128; 15.54 at cache 4096, ub 1024) |
-| prefill, 900-token prompt | 72.66 tok/s | **159.2 tok/s** (ub 1024, cache 4096) |
+| prefill, 900-token prompt | 72.66 tok/s | **159.2 tok/s** (32k ctx, ub 1024, cache 4096); 158.7 at 4k |
 | vision decode (image in context) | 11.72 tok/s | **14.64 tok/s** (vision tower on CPU) |
 | vision prefill (image tower on GPU) | 39-41 tok/s | **47.1 tok/s** |
 | perplexity, 8x512 tokens | 4.4897 ± 0.2090 | **4.4897 ± 0.2090** (identical) |
@@ -74,6 +74,8 @@ After the indexer patch:
 | 4704 | 32768 | 3 | 128 | 15.54 |
 | 4608 | 32768 | 3 | 128 | 15.27 |
 
+The bold row is a single run from the first sweep. A clean re-measure with `-lm none` lands at 15.75-16.03 for cache 4992 / ub 128 (TL;DR); treat the whole table as ~2% low.
+
 Things that do not work (measured, do not retry):
 
 - Threads stop mattering once the indexer is on the GPU: 2/3/4 threads all land
@@ -126,11 +128,11 @@ Effect, cache 4864 / ub 256 / t3:
 - decode: 13.63 -> 15.38 tok/s
 - 900-token prefill at ub 512: 72.66 -> 130.9 tok/s
 
-Accuracy: `llama-perplexity` over the same 8x512-token corpus (README + RESULTS +
-CHANGELOG) gives 4.4897 +/- 0.20896 both with the patch and with a build of the
-same source where the op still falls back to the CPU. The patched shader computes
-the same fp32 values in a different summation order; the estimate is unchanged to
-four decimals and the greedy 200-token answer is byte-identical to the CPU path.
+Accuracy: `llama-perplexity` over the same 8x512-token corpus (`benchmarks/corpus/ppl_qwen4.txt`,
+README + RESULTS + CHANGELOG) gives **4.4897 +/- 0.20896** both with the patch and with
+a build of the same source where the op still falls back to the CPU. The patched shader
+computes the same fp32 values in a different summation order; the estimate is unchanged to the four decimals the tool prints. Both runs are committed:
+`benchmarks/perplexity/qwen4-q4km-patched.log` and `qwen4-q4km-base.log`.
 At the recommended 32k / cache 4096 / ub 1024 setting the same corpus gives
 4.4853 +/- 0.20806 - a 0.1% difference that comes from the larger prefill batch,
 not from the patch.
@@ -167,7 +169,7 @@ that matters. 900-token prompt, 32k context:
 | 128 | 4768 | 79.5 | 15.40 |
 | 256 | 4608 | 106.0 | 15.19 |
 | 512 | 4352 | 131.0 | 15.22 |
-| 1024 | 4096 | 159.2 | 15.00 |
+| 1024 | 4096 | 159.2 | 15.00 (re-measured: 15.54) |
 
 Prefill improves 2x from ub 128 to 1024 while decode moves by ~3%, which is barely
 outside the run-to-run spread. The same 1024-token ubatch at 4k context (cache
@@ -253,11 +255,11 @@ Recommended operating points:
 
 | use | command |
 |---|---|
-| everyday chat, 32k context | `serve-qwen4.ps1` (32k, cache 4096, ub 1024, t3): 15.0 decode / 159 prefill |
-| decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.8-16.0 decode / 79 prefill |
-| vision | add `-Mmproj mmproj-*.gguf -MmprojOnCpu`: 14.5 decode, 19.5 image prefill |
+| everyday chat, 32k context | `serve-qwen4.ps1` (32k, cache 4096, ub 1024, t3): 15.54 decode / 156 prefill |
+| decode above all, 4k context | `-Context 4096 -Cache 4992 -UBatch 128`: 15.75-16.03 decode / 78.5 prefill |
+| vision | add `-Mmproj mmproj-*.gguf -MmprojOnCpu`: 14.5-14.6 decode, 19.5 image prefill |
 
-```
+```powershell
 # text, 4k context
 scripts/bench-qwen4.ps1 -Model Qwen4-35B-A3B-Q4_K_M.gguf -Cache 4992 -UBatch 128 -Threads 3 -Predict 200 -Tag q4
 

@@ -1,0 +1,16 @@
+# llama-perplexity, build-vk-master (0002 applied)
+# command: llama-perplexity -m Qwen4-35B-A3B-Q4_K_M.gguf -f benchmarks/corpus/ppl_qwen4.txt -c 512 -b 512 -ub 128 --chunks 8 -t 3 -ngl 99 -fa on -ctk q4_0 -ctv q4_0 -cmoe --moe-cache-mib 4608
+# machine: RX 590 GME / Xeon E-2174G, Windows 11. Paths stripped.
+# recorded: 2026-12-04
+0.00.761.537 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+0.01.230.758 W llama_model_loader: tensor overrides to CPU are used with mmap enabled - consider using --load-mode none for better performance
+0.46.590.690 I cmn          init: llama threadpool init, n_threads = 3
+0.48.323.950 I 
+0.48.323.983 I system_info: n_threads = 3 (n_threads_batch = 3) / 8 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.48.323.992 I perplexity: tokenizing the input ..
+0.48.339.133 I perplexity: tokenization took 15.134 ms
+0.48.339.161 I perplexity: calculating perplexity over 8 chunks, n_ctx=512, batch_size=512, n_seq=1
+3.93 minutes
+1.17.935.424 I perplexity: 29.60 seconds per pass - ETA 3.45.832.951 I Final estimate: PPL = 4.4897 +/- 0.20896
+[1]4.5232,[2]4.3145,[3]4.4783,[4]4.0324,[5]4.0038,[6]4.1693,[7]4.3402,[8]4.4897,
+

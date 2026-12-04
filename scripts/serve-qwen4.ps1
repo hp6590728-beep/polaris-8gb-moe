@@ -60,6 +60,11 @@ $ErrorActionPreference = 'Stop'
 if (-not $Model) { $Model = Join-Path $ModelDir 'Qwen4-35B-A3B-Q4_K_M.gguf' }
 if (-not $Draft) { $Draft = Join-Path $ModelDir 'mtp-Qwen4-35B-A3B-Q4_K_M.gguf' }
 
+# Fail with the flag that fixes it, not with a 33 GB load attempt on a path that
+# only exists on the machine the numbers were measured on.
+if (-not (Test-Path -LiteralPath $Model)) { throw "model not found: $Model - set EMBER_MODEL_DIR or pass -Model" }
+if (-not (Test-Path -LiteralPath $Exe))   { throw "llama-server not found: $Exe - set EMBER_LLAMA_SERVER or pass -Exe" }
+
 if ($Batch -lt $UBatch) { throw "Batch ($Batch) must be >= UBatch ($UBatch)" }
 
 $env:GGML_VK_ALLOW_GRAPHICS_QUEUE = '1'

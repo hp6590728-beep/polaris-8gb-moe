@@ -39,6 +39,12 @@ $ErrorActionPreference = 'Stop'
 if (-not $Model) { $Model = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4DENSE5.gguf' }
 if (-not $Draft) { $Draft = Join-Path $DraftDir 'mtp-Qwen3.6-35B-A3B-Q4_0.gguf' }
 
+# Fail with the flag that fixes it, not with a 19 GB load attempt on a path that
+# only exists on the machine the numbers were measured on.
+if (-not (Test-Path -LiteralPath $Model)) { throw "model not found: $Model - set EMBER_QWEN36_DIR or pass -Model" }
+if (-not (Test-Path -LiteralPath $Draft)) { throw "draft model not found: $Draft - set EMBER_QWEN36_MTP_DIR or pass -Draft" }
+if (-not (Test-Path -LiteralPath $Exe))   { throw "llama-server not found: $Exe - set EMBER_LLAMA_SERVER_QWEN36 or pass -Exe" }
+
 # lossless runs the untouched Q4_K_M; dense tensors stay Q8_0 because that is the
 # cheapest format to dequantize on this GPU (no int dot, no fp16, see RESULTS.md)
 if ($Profile -eq 'lossless' -and -not $PSBoundParameters.ContainsKey('Model') -and -not $PSBoundParameters.ContainsKey('ModelDir')) {

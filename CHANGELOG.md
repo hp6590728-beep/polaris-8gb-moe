@@ -30,6 +30,20 @@
 - Fixed `-ctz` → `-ctk` in the third-round command line, "Polaris 30" → "Polaris 20"
   for the 590 GME, and added `patches/0002` and the Qwen4 files to the repository
   layout listing.
+- Second review pass, same day: the recommended-work-point table in QWEN4-BASELINE
+  still quoted 15.0 / 159 for the 32k default (now 15.54 / 156), the prefill TL;DR now
+  says which context 159.2 belongs to, the post-patch decode table is marked as a
+  first sweep that reads ~2% low, the Q4DENSE5 recipe no longer calls Q6DENSE the
+  release build (its own benchmarks rejected it), and the vision row reads 14.5-14.6.
+- Re-ran Qwen4 perplexity from both builds and committed the raw output:
+  `benchmarks/perplexity/qwen4-q4km-patched.log` and `qwen4-q4km-base.log`, both
+  4.4897 +/- 0.20896. The corpus is now in the repository as
+  `benchmarks/corpus/ppl_qwen4.txt`. The "greedy output is byte-identical" sentence is
+  gone: it was true when checked, but that output was never archived, and perplexity
+  is the evidence that is.
+- `serve-q4.ps1` and `serve-qwen4.ps1` now stop with the flag that fixes a wrong path
+  (`EMBER_*` or `-Model` / `-Exe`) instead of trying to load 19-33 GB from a directory
+  that only exists on the development machine.
 
 ## 2026-12-04 (evening) — the Qwen4 "variance" was mmap, and vision now actually answers
 
