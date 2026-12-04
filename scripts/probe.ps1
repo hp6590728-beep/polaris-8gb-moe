@@ -25,6 +25,15 @@
     Logical batch size (-b). Must be >= UBatch, otherwise llama.cpp silently clamps
     the ubatch down (src/llama-context.cpp:351).
 
+.PARAMETER MTP
+    Draft tokens proposed per step by the native MTP head. 2 is what every Qwen3.6
+    number used; 0 disables the draft model entirely (useful as a control run).
+
+.PARAMETER OffloadTensor
+    Extra -ot patterns, one per tensor regex. Qwen4 needs
+    'per_layer_token_embd\.weight=CPU' because its n-gram table is 14 GB — larger
+    than the whole VRAM pool.
+
 .EXAMPLE
     .\probe.ps1 -Model D:\m\MIX2.gguf -Draft D:\m\mtp.gguf -Cache 3840 -PromptFile .\prompt_zh.txt -Tag mix2-3840
 #>
@@ -54,6 +63,19 @@ param(
     [string]$Tag = 'run',
 
     [string]$Exe = 'llama-server.exe',
+
+    # Draft tokens per step for --spec-type draft-mtp. 0 disables the draft model.
+    [int]$MTP = 2,
+
+    # KV cache type for both K and V.
+    [ValidateSet('q4_0', 'q8_0', 'f16')][string]$KVType = 'q4_0',
+
+    # Qwen4 only: pin the 14 GB n-gram table to system RAM. Without it the load
+    # tries to place 14 GB on an 8 GB card and fails.
+    [switch]$PleOnCpu,
+
+    # Extra -ot patterns, e.g. 'per_layer_token_embd\.weight=CPU'.
+    [string[]]$OffloadTensor = @(),
 
     [string[]]$ExtraArgs = @()
 )
@@ -91,8 +113,8 @@ $args = @(
     '-cmoe'
     '--moe-cache-mib', $Cache
     '-fa', 'on'
-    '-ctk', 'q4_0'
-    '-ctv', 'q4_0'
+    '-ctk', $KVType
+    '-ctv', $KVType
     '-t', $Threads
     '-ub', $UBatch
     '-b', $Batch
@@ -100,10 +122,14 @@ $args = @(
     '-lm', 'none'
     '--host', '127.0.0.1'
     '--port', $Port
-    '-ot', 'token_embd\.weight=CPU'
 )
-if ($Draft) {
-    $args += @('-md', $Draft, '--spec-type', 'draft-mtp', '--spec-draft-n-max', '2', '--spec-draft-ngl', 'all')
+# -ot takes a comma-separated list; repeating the flag only keeps the last value.
+$otList = @('token_embd\.weight=CPU')
+if ($PleOnCpu) { $otList += 'per_layer_token_embd\.weight=CPU' }
+$otList += $OffloadTensor
+$args += @('-ot', ($otList -join ','))
+if ($Draft -and $MTP -gt 0) {
+    $args += @('-md', $Draft, '--spec-type', 'draft-mtp', '--spec-draft-n-max', "$MTP", '--spec-draft-ngl', 'all')
 }
 $args += $ExtraArgs
 
