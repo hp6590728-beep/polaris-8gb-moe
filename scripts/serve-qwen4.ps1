@@ -44,7 +44,7 @@ param(
     [int]$Batch = 2048,
     [int]$MTP = 0,
     [ValidateSet('q4_0', 'q8_0', 'f16')][string]$KVType = 'q4_0',
-    [string]$ModelDir = $(if ($env:EMBER_MODEL_DIR) { $env:EMBER_MODEL_DIR } else { 'C:\Users\123\Desktop\models\qwen4' }),
+    [string]$ModelDir = $(if ($env:EMBER_MODEL_DIR) { $env:EMBER_MODEL_DIR } else { 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen4' }),
     [string]$Model,
     [string]$Draft,
     [string]$Mmproj,
