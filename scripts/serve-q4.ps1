@@ -26,8 +26,8 @@ param(
     [int]$Context = 8192,
     [int]$Port = 8080,
     [int]$Threads = 4,
-    [string]$ModelDir = $(if ($env:EMBER_QWEN36_DIR) { $env:EMBER_QWEN36_DIR } else { 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b' }),
-    [string]$DraftDir = $(if ($env:EMBER_QWEN36_MTP_DIR) { $env:EMBER_QWEN36_MTP_DIR } else { 'C:\Users\123\Desktop\workbuddy\大模型部署\models\qwen3.6-35b-a3b-mtp' }),
+    [string]$ModelDir = $(if ($env:EMBER_QWEN36_DIR) { $env:EMBER_QWEN36_DIR } else { 'H:\workbuddy\大模型部署\models\qwen3.6-35b-a3b' }),
+    [string]$DraftDir = $(if ($env:EMBER_QWEN36_MTP_DIR) { $env:EMBER_QWEN36_MTP_DIR } else { 'H:\workbuddy\大模型部署\models\qwen3.6-35b-a3b-mtp' }),
     [string]$Model,
     [string]$Draft,
     # The Qwen3.6 numbers were measured on this build (the Qwen4 results need build-vk-master).
